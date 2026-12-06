@@ -83,7 +83,8 @@ def test_demo_scenario_a_bounded_low_risk_retry(tmp_path):
 
 
 def kinds_of(e):
-    return [x.payload.get("outcome") for x in e.recorder.ledger.store.all_entries()]
+    """Recorded outcomes; passed-gate records carry none and are left out."""
+    return [x.payload["outcome"] for x in e.recorder.ledger.store.all_entries() if x.payload.get("outcome")]
 
 
 # ---- Scenario D: unsafe targets and governance failure fail closed

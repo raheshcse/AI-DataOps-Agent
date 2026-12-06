@@ -30,7 +30,7 @@ from dashboard.ui_common import apply_theme, badge, demo_banner, nav_links, page
 PAGES = ("Overview", "Pipelines & runs", "Data Quality", "Incidents",
          "Investigations", "Run History",
          "Human Review", "Recovery & approvals", "Tickets",
-         "System status")
+         "Database Explorer", "System status")
 NAV_LABELS = {"Pipelines & runs": "Pipelines", "Investigations": "AI Investigations", "System status": "Settings"}
 NAV_GROUPS = {1: "Monitor", 5: "Intelligence", 7: "Governance", 10: "System"}
 SRC_WF, SRC_SIM, SRC_DEMO = "Workflow incidents", "SQL Server simulator", "Synthetic demo (100)"
@@ -717,6 +717,57 @@ elif page == "Tickets":
                     st.dataframe(pd.DataFrame(t["recent_events"]), hide_index=True, width="stretch")
 
 # --------------------------------------------------------------------------------------------- status
+elif page == "Database Explorer":
+    page_header("Database Explorer", "Read-only view of the four SQL Server databases. Each one is a separate data source.")
+    st.caption("Metadata, record counts and paged rows only. No SQL can be entered, nothing is written, and records from different "
+               "databases are never combined. Recovery targets are unchanged by this page.")
+    if st.button("Refresh status", key="dbx_refresh"):
+        st.session_state.pop("dbx_status", None)
+    if "dbx_status" not in st.session_state:
+        st.session_state["dbx_status"] = client.databases()
+    dbs = st.session_state["dbx_status"]
+    if not dbs.ok:
+        show_problem(dbs.problem, "database status")
+    else:
+        sources = {s["key"]: s for s in dbs.data["items"]}
+        st.dataframe(pd.DataFrame([{"Source": s["label"], "Database": s["database"], "Status": s["status"],
+                                    "Role": s["role"], "Recovery allow-listed": s["recovery_allowlisted"]} for s in sources.values()]),
+                     hide_index=True, width="stretch")
+        key = st.selectbox("Database", list(sources), format_func=lambda k: f"{sources[k]['label']} ({sources[k]['database']})", key="dbx_key")
+        src = sources[key]
+        st.markdown(f"**Source: {src['label']}** - database `{src['database']}`. Everything below comes from this database only.")
+        st.caption(src["description"])
+        if src["status"] != "ok":
+            unavailable(f"{src['label']} is not available ({src['status']})", src.get("message") or "The API could not read this database.",
+                        how_to_fix="Other databases are unaffected. Check that it exists on the server and that the API's login may read it.")
+        else:
+            tl = client.database_tables(key)
+            if not tl.ok:
+                show_problem(tl.problem, "tables")
+            elif not tl.data["items"]:
+                empty_state("This database has no user tables.")
+            else:
+                items = tl.data["items"]
+                st.dataframe(pd.DataFrame([{"Schema": i["schema"], "Table": i["table"], "Columns": i["columns"],
+                                            "Rows": i["rows"] if i["rows"] is not None else "count unavailable"} for i in items]),
+                             hide_index=True, width="stretch")
+                labels = [f"{i['schema']}.{i['table']}" for i in items]
+                pick = st.selectbox("Table", labels, key="dbx_table")
+                schema, tname = pick.split(".", 1)
+                size = st.selectbox("Rows per page", [10, 25, 50, 100], index=1, key="dbx_size")
+                total = next((i["rows"] for i in items if i["schema"] == schema and i["table"] == tname), None) or 0
+                pages = max(1, -(-total // size))
+                pg = st.number_input("Page", min_value=1, max_value=pages, value=1, step=1, key=f"dbx_page_{key}_{pick}_{size}")
+                rr = client.database_rows(key, schema, tname, page=int(pg), page_size=int(size))
+                if not rr.ok:
+                    show_problem(rr.problem, "rows")
+                elif not rr.data["rows"]:
+                    empty_state("This table has no rows.")
+                else:
+                    st.dataframe(pd.DataFrame(rr.data["rows"], columns=rr.data["columns"]), hide_index=True, width="stretch")
+                    pager(rr.data["total"], rr.data["page"], rr.data["page_count"], "rows")
+                    st.caption(f"Ordered by {', '.join(rr.data['order_by'])}. Secret-looking columns are hidden; long values are shortened.")
+
 else:
     page_header("Settings", "Read-only connection details. Token values are never shown.")
     rows, warnings = d.status_rows(client.health(), client.ready())

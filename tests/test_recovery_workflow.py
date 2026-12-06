@@ -22,6 +22,7 @@ from app.recovery import (
     suggest_recovery,
 )
 from tests.recovery_support import (
+    GATES_PASSED,
     TOKENS,
     DroppingStore,
     FailingStore,
@@ -86,8 +87,8 @@ def test_an_approved_request_executes_exactly_once_after_all_gates_pass(tmp_path
     assert done.status == "executed" and done.execution_status == "executed" and done.governance.approved
     assert env.executor.count == 1 and runs(env) == before + 1
     assert env.store.get(out.request_id).status == "consumed"
-    assert kinds(env) == ["recovery_proposed", "approval_requested", "approval_granted", "authorised",
-                          "recovery_attempt", "idempotency_claim_acquired", "recovery_succeeded", "executed"]
+    assert kinds(env) == ["recovery_proposed", "approval_requested", "approval_granted", *GATES_PASSED, "authorised",
+                          "recovery_attempt", "idempotency_claim_acquired", "action_recorded", "recovery_succeeded", "executed"]
     assert env.recorder.ledger.verify_integrity() and env.recorder.ledger.audit().all_passed
 
 
@@ -95,10 +96,15 @@ def test_the_ledger_chain_links_each_event_to_its_cause(tmp_path):
     env, out = paused(tmp_path)
     approve(env, out.request_id)
     resume(env, out)
-    e = {x.payload.get("outcome"): x for x in env.recorder.ledger.store.all_entries()}
+    entries = list(env.recorder.ledger.store.all_entries())
+    e = {x.payload.get("outcome"): x for x in entries}
+    gates = [x for x in entries if "primitive_name" in x.payload]
     assert e["approval_requested"].caused_by == e["recovery_proposed"].entry_id
     assert e["approval_granted"].caused_by == e["approval_requested"].entry_id
-    assert e["authorised"].caused_by == e["approval_granted"].entry_id
+    # approval -> suspension gate -> allowlist gate -> PreNode gate -> authorised
+    assert gates[0].caused_by == e["approval_granted"].entry_id
+    assert gates[1].caused_by == gates[0].entry_id and gates[2].caused_by == gates[1].entry_id
+    assert e["authorised"].caused_by == gates[2].entry_id
     assert e["recovery_attempt"].caused_by == e["authorised"].entry_id
     assert e["recovery_succeeded"].caused_by == e["recovery_attempt"].entry_id
     assert e["executed"].caused_by == e["authorised"].entry_id
@@ -242,7 +248,7 @@ def test_a_failing_vsl_gate_blocks_execution_and_is_not_approval(tmp_path):
 
 
 # ------------------------------------------------------------------------------ ledger fail-closed
-@pytest.mark.parametrize("allow", [0, 1])
+@pytest.mark.parametrize("allow", [0, 1, 2, 3, 4])  # each of the 3 gate records, the authorisation, the attempt
 def test_ledger_write_failures_before_execution_block_the_side_effect(tmp_path, allow):
     env, out = paused(tmp_path)
     approve(env, out.request_id)
@@ -311,8 +317,8 @@ def test_a_failed_precondition_runs_nothing_and_keeps_the_approval_unspent(tmp_p
 def test_a_result_record_failure_after_success_is_reported_honestly(tmp_path):
     env, out = paused(tmp_path)
     approve(env, out.request_id)
-    # authorised + attempt + claim entry are written, then the result record and later records fail
-    env.recorder.ledger.store = FailingStore(env.recorder.ledger.store, allow=3)
+    # 3 gate records + authorised + attempt + claim entry are written, then the result record and later records fail
+    env.recorder.ledger.store = FailingStore(env.recorder.ledger.store, allow=6)
     done = resume(env, out)
     assert done.status == "governance_error" and done.execution_status == "succeeded_unrecorded"
     assert env.executor.count == 1  # the effect really happened, and the outcome says so

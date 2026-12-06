@@ -88,7 +88,7 @@ def test_events_page_lists_filters_and_shows_vsl_detail(ui):
     e, at = ui()
     violate(e)
     go(at, "Events")
-    assert len(at.dataframe[0].value) == 3 and "Automation suspended" in [m.label for m in at.metric]
+    assert len(at.dataframe[0].value) == 5 and "Automation suspended" in [m.label for m in at.metric]
     assert {m.label: m.value for m in at.metric}["Automation suspended"] == "yes"
     first = at.dataframe[0].value["entry_id"].iloc[-1]
     at.selectbox(key="event_pick").set_value(first).run()

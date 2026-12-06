@@ -91,8 +91,16 @@ def test_url_forms_resolve_to_paths():
 
 
 def test_the_persistence_layer_cannot_reach_sql_server_or_destroy_data():
-    """Static: no SQL Server/SQLAlchemy imports, and no destructive SQL statement anywhere in the package."""
+    """Static: no SQL Server/SQLAlchemy imports, and no destructive SQL statement anywhere in the package.
+
+    The single exception (CF7-04 option A, owner-approved) is a complete protective trigger whose whole body aborts:
+    ``CREATE TRIGGER <name> BEFORE DELETE ON <table> BEGIN SELECT RAISE(ABORT, '<code>'); END``. Only that exact form is
+    removed before the scan; a trigger with any other body, and every other DELETE/DROP/ALTER/TRUNCATE, still fails."""
     destructive = re.compile(r"\b(DROP|DELETE|TRUNCATE|ALTER)\b", re.I)
+    PROTECTIVE = re.compile(
+        r"CREATE TRIGGER \w+ BEFORE DELETE ON \w+\s+BEGIN SELECT RAISE\(ABORT, '[a-z_]+'\); END;?",
+        re.I,
+    )
     verb = re.compile(r"^\s*(SELECT|INSERT|UPDATE|CREATE|DROP|DELETE|ALTER|PRAGMA|BEGIN|COMMIT|ROLLBACK|WITH|REPLACE)\b", re.I)
     for path in (ROOT / "app" / "persistence").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -101,7 +109,7 @@ def test_the_persistence_layer_cannot_reach_sql_server_or_destroy_data():
                 name = node.module if isinstance(node, ast.ImportFrom) else node.names[0].name
                 assert not (name or "").startswith(("sqlalchemy", "pyodbc", "app.db")), (path.name, name)
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and verb.match(node.value):
-                assert not destructive.search(node.value), (path.name, node.value[:60])
+                assert not destructive.search(PROTECTIVE.sub("", node.value)), (path.name, node.value[:60])
 
 
 # ------------------------------------------------------------------------------------------ incidents

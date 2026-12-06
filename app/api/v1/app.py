@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 
 from app import __version__
 from app.api.v1.errors import install_error_handlers
-from app.api.v1.routes import approvals, dashboard, demo, health, incidents, ledger, recoveries, reviews, simulator, tickets
+from app.api.v1.routes import approvals, dashboard, databases, demo, health, incidents, ledger, operations, recoveries, reviews, simulator, tickets
 from app.api.v1.security import ServicesProvider
 from app.services.container import Services
 
@@ -29,6 +29,7 @@ def create_api_app(services_factory: Callable[[], Services], sim_repository_fact
                     "see docs/phase8-api-persistence-ticketing.md for production prerequisites.")
     api.state.provider = ServicesProvider(services_factory)
     api.state.sim_repository_factory = sim_repository_factory  # read access to the simulator DB (None = not configured)
+    api.state.database_explorer_factory = None  # None = build from the app settings; tests inject a fake
     install_error_handlers(api)
 
     @api.middleware("http")
@@ -39,6 +40,6 @@ def create_api_app(services_factory: Callable[[], Services], sim_repository_fact
         response.headers["X-Request-ID"] = request.state.request_id
         return response
 
-    for module in (health, incidents, approvals, recoveries, tickets, ledger, simulator, demo, reviews, dashboard):
+    for module in (health, incidents, approvals, operations, recoveries, tickets, ledger, simulator, databases, demo, reviews, dashboard):
         api.include_router(module.router)
     return api

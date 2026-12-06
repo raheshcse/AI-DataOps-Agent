@@ -169,7 +169,7 @@ Not run in this pass: SQL Server (including the identity script), browser, live 
 
 | Item | Status |
 |---|---|
-| Identity diagnostic (Stage A/J) | **Run, exit 2, database not reached.** Workspace is Linux with no ODBC driver and no route to the Windows-authenticated instance. Config read: `localhost\SQLEXPRESS03`, `dataops_sim`, windows auth. Needs a run on your machine (`docs/pending-approvals.md` section 0). |
+| Identity diagnostic (Stage A/J) | **Run, exit 2, database not reached.** Workspace is Linux with no ODBC driver and no route to the Windows-authenticated instance. Config read: `localhost\YOUR_INSTANCE`, `dataops_sim`, windows auth. Needs a run on your machine (`docs/pending-approvals.md` section 0). |
 | Evidence integrity | **Strengthened.** Digest recorded in the ledger at request time and re-verified before execution (`evidence_integrity_failed`). Timestamps remain unsigned. No migration. Tests: `tests/test_governance_integrity_and_review.py`. |
 | INV-14 | **Still partial.** Added a deterministic review screen (certain-sounding hypotheses, hedged facts, facts resting only on failed tools). It flags, never promotes or clears; callers cannot pre-clear a flag. Hypotheses cannot supply evidence to a proposal (tested). Semantic correctness of wording is not established and not claimed. |
 | Idempotency audit trail | **Strengthened.** `idempotency_claim_acquired` is recorded before the approval is spent (if it cannot be recorded the claim is released and nothing runs); the final entry records how the claim was settled; denials carry the key; reconciliation was already recorded. |

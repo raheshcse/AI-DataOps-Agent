@@ -42,7 +42,7 @@ def test_an_attempt_without_a_result_fails_the_phase_7_check_and_the_cli(tmp_pat
     approve(env2, out.request_id)
     env2.executor.fail_with = None
     from tests.recovery_support import FailingStore
-    env2.recorder.ledger.store = FailingStore(env2.recorder.ledger.store, allow=2)  # authorised + attempt, then disk full
+    env2.recorder.ledger.store = FailingStore(env2.recorder.ledger.store, allow=5)  # 3 gate records + authorised + attempt, then disk full
     run(env2.workflow.resume(out.request_id))
     assert audit_cli.recovery_attempts_without_result(env2.recorder.ledger.store.all_entries())
     code, report = audit_cli.run_audit(env2.ledger_path, None)

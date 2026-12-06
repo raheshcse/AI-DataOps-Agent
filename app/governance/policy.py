@@ -19,8 +19,9 @@ Honesty notes
 * The PreNode monitor is deterministic. VSL's PreNode contract needs a ``GammaEstimate``, so the monitor
   encodes "every precondition holds" as ``PASS_GAMMA`` and "at least one fails" as ``FAIL_GAMMA``. These are
   NOT calibrated confidences and not a measured Gamma, and model confidence is never an input.
-* Assurance is derived from F1/F2 facts: the gates run before the action (F1 true) but do not modify any
-  model energy function (F2 NONE), so every construct derives LOW. That is the honest level.
+* The constructs make no assurance claim. Since vsl-core 0.4.0 an ``assurance_basis`` is deprecated and ignored: whether a
+  gate held before an action is computed from the ledger (``VerbaLedger.enforcement``), not declared. The gates are
+  deterministic code that runs before the action and does not touch any model; this module does not claim more.
 * ``ApprovalContext`` is a plain, unauthenticated value in Phase 6. Nothing issues or verifies approvals until
   the Phase 7 approval workflow, so by default no action is approved.
 """
@@ -31,12 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from vsl_core.constructs import Invariant, PreNode, TerminalState
-from vsl_core.metrics import (
-    ROBUST_GAMMA_DEFAULT_THRESHOLD,
-    AssuranceBasis,
-    F2Modification,
-    GammaEstimate,
-)
+from vsl_core.metrics import ROBUST_GAMMA_DEFAULT_THRESHOLD, GammaEstimate
 
 # Actions the governed boundary may ever run. Both are dry-run labels; neither touches a database.
 ALLOWED_ACTIONS: frozenset[str] = frozenset({"rerun_validation_dry_run", "restart_stage_dry_run"})
@@ -47,14 +43,13 @@ ACTIONABLE_REPORT_STATUS = "issue_identified"
 # Binary encoding of "all preconditions hold" for the PreNode contract (see module docstring).
 PASS_GAMMA = 2.0
 FAIL_GAMMA = 0.0
+# Written on the PreNode's gate-decision record so a reader can tell this Gamma is not measured.
+GAMMA_BASIS = "binary_preconditions"
 
 TERMINAL_NAME = "automation_suspended"
 PRE_NODE_NAME = "verified_report_and_approval"
 INVARIANT_ALLOWLIST = "action_within_allowlist"
 INVARIANT_SUSPENDED = "no_execution_while_suspended"
-
-# F1: the gate completes before the action. F2 NONE: it does not touch a model's energy function.
-GATE_BASIS = AssuranceBasis(f1_pre_commitment=True, f2_modification=F2Modification.NONE)
 
 
 @dataclass(frozen=True)
@@ -171,8 +166,13 @@ def failed_preconditions(candidate: GateInput) -> tuple[str, ...]:
     return tuple(failed)
 
 
-async def _preconditions_monitor(candidate: GateInput) -> GammaEstimate:
+def preconditions_estimate(candidate: GateInput) -> GammaEstimate:
+    """The PreNode monitor's reading (binary, see module docstring). Also written to the gate-decision record."""
     return GammaEstimate(gamma_hat=FAIL_GAMMA if failed_preconditions(candidate) else PASS_GAMMA)
+
+
+async def _preconditions_monitor(candidate: GateInput) -> GammaEstimate:
+    return preconditions_estimate(candidate)
 
 
 async def _not_suspended_rule(candidate: GateInput) -> bool:
@@ -205,21 +205,18 @@ def build_policy(allowed_actions: frozenset[str] = ALLOWED_ACTIONS) -> Policy:
             name=PRE_NODE_NAME,
             description="Actionable report, cited known evidence and a matching approval are required.",
             monitor=_preconditions_monitor,
-            assurance_basis=GATE_BASIS,
             gamma_threshold=ROBUST_GAMMA_DEFAULT_THRESHOLD,
         ),
         allowlist_invariant=Invariant(
             name=INVARIANT_ALLOWLIST,
             description="Only allowlisted protected actions may ever run.",
             rule=_allowlist_rule,
-            assurance_basis=GATE_BASIS,
             on_violation=terminal,
         ),
         suspension_invariant=Invariant(
             name=INVARIANT_SUSPENDED,
             description="No protected action runs while a terminal state is open.",
             rule=_not_suspended_rule,
-            assurance_basis=GATE_BASIS,
             on_violation=terminal,
         ),
         terminal=terminal,

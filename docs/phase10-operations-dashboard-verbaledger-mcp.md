@@ -29,7 +29,7 @@ Status: **implemented; awaiting your review.** Not committed, not pushed, not de
 Dashboard dependencies are kept out of `requirements.txt` so the API / Docker image does not grow:
 
 ```powershell
-cd "C:\Rahesh\AI Agents\AI DataOps Agent"
+cd "<project root>"
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-dashboard.txt     # streamlit 1.65.0, plotly 7.1.0, pandas 2.3.3

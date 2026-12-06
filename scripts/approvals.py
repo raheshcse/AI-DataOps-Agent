@@ -30,7 +30,7 @@ def _service() -> ApprovalService:
     env = os.environ
     signer, authenticator = ApprovalSigner.from_environ(env), build_authenticator(env)  # validate config first
     store = SqliteApprovalStore(env.get("APPROVAL_STORE_PATH") or None)
-    recorder = GovernanceRecorder(open_ledger(env.get("GOVERNANCE_LEDGER_PATH") or None))
+    recorder = GovernanceRecorder(open_ledger(env.get("GOVERNANCE_LEDGER_PATH") or None, env=env))
     return ApprovalService(store, signer, authenticator, recorder)
 
 

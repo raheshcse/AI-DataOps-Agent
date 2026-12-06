@@ -13,7 +13,7 @@ python -m pip install -r requirements-dashboard.txt
 Copy-Item .env.example .env
 ```
 
-`requirements.txt` installs the VSL packages from pinned GitHub commits, so Git and GitHub access are required.
+`requirements.txt` installs `super-semantics-vsl==0.4.0` and `vsl-langgraph==0.2.0` from PyPI at exact versions; Git is no longer required.
 `requirements-dashboard.txt` (Streamlit, Plotly, pandas) is kept separate so the API/Docker image stays small.
 `requirements-reader.txt` is a UTF-16 `pip freeze` snapshot, not an install entry point.
 
@@ -28,7 +28,7 @@ Settings come from environment variables, optionally `.env` (`app/config.py`, `p
 | `APP_ENV` | `development` | `development`, `test`, `production`. Production enables fail-closed start-up validation |
 | `LOG_LEVEL` | `INFO` | |
 | `API_HOST`, `API_PORT` | `127.0.0.1`, `8000` | Used by `python -m app.main` |
-| `DB_SERVER` | `localhost` | `.env.example` suggests `localhost\SQLEXPRESS03` |
+| `DB_SERVER` | `localhost` | `.env.example` suggests `localhost\YOUR_INSTANCE` |
 | `DB_NAME` | `dataops_sim` | Must end `_sim` or `_test` for init/reset scripts |
 | `DB_AUTH_MODE` | `windows` | or `sql` with `DB_USER` / `DB_PASSWORD` (local `.env` only) |
 | `DB_DRIVER` | `ODBC Driver 18 for SQL Server` | Must match an installed driver |

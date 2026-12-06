@@ -140,7 +140,15 @@ def approve(env: Env, request_id: str, who: str = "admin"):
 
 
 def kinds(env: Env) -> list[str]:
-    return [str(e.payload.get("outcome", e.entry_type.value)) for e in env.recorder.ledger.store.all_entries()]
+    """Recorded outcomes in order. A gate-decision record (passed gate, no outcome) shows as ``gate:<name>``; a vsl-core action
+    record (``write_action``) shows as ``action_recorded``."""
+    return [str(e.payload.get("outcome") or (f"gate:{e.payload['primitive_name']}" if "primitive_name" in e.payload
+                                             else "action_recorded" if isinstance(e.payload.get("action"), dict)
+                                             else e.entry_type.value))
+            for e in env.recorder.ledger.store.all_entries()]
+
+
+GATES_PASSED = ["gate:no_execution_while_suspended", "gate:action_within_allowlist", "gate:verified_report_and_approval"]
 
 
 def investigate(tmp_path: Path, scenario: str):

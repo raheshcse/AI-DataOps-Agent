@@ -6,7 +6,7 @@ import pytest
 
 from app.governance import GateInput, audit_cli
 from app.recovery import proposal_from_report, suggest_recovery
-from tests.recovery_support import TOKENS, approve, investigate, kinds, make_env, prop, run, start
+from tests.recovery_support import GATES_PASSED, TOKENS, approve, investigate, kinds, make_env, prop, run, start
 
 
 def propose_from_investigation(tmp_path, scenario):
@@ -41,8 +41,8 @@ def test_e2e_1_successful_controlled_recovery(tmp_path, scenario):
     assert env.executor.count == 1
     assert set(sim.active_scenario_ids()) < active_before  # the injected condition is gone (postcondition verified)
     assert env.store.get(out.request_id).status == "consumed"
-    assert kinds(env) == ["recovery_proposed", "approval_requested", "approval_granted", "authorised",
-                          "recovery_attempt", "idempotency_claim_acquired", "recovery_succeeded", "executed"]
+    assert kinds(env) == ["recovery_proposed", "approval_requested", "approval_granted", *GATES_PASSED, "authorised",
+                          "recovery_attempt", "idempotency_claim_acquired", "action_recorded", "recovery_succeeded", "executed"]
     assert_clean_ledger(env)
 
 
@@ -174,7 +174,7 @@ def test_e2e_6_fail_closed_when_the_ledger_or_a_vsl_gate_fails_just_before_execu
 
     # (a) a ledger write fails right before the side effect
     original = env.recorder.ledger.store
-    env.recorder.ledger.store = FailingStore(original, allow=1)
+    env.recorder.ledger.store = FailingStore(original, allow=4)  # 3 gate records + authorisation; the attempt fails
     assert run(env.workflow.resume(out.request_id)).status in ("governance_error", "recovery_blocked")
     # (b) the ledger silently drops writes
     env.recorder.ledger.store = DroppingStore(original)

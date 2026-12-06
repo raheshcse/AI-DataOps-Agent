@@ -185,3 +185,79 @@ class RecoveryOut(BaseModel):
 class DecisionOut(BaseModel):
     approval: ApprovalOut
     recovery: RecoveryOut | None = None
+
+
+# --------------------------------------------------------------------- Phase 7 milestone 7.2: queue, v2 and operations
+class ApprovalItemOut(BaseModel):
+    """One approval in the queue or detail view. ``parameters`` is masked unless the caller may decide approvals (OD6-05)."""
+    request_id: str
+    digest_version: int
+    operation_id: str | None = None
+    incident_id: str
+    action_type: str
+    status: str
+    effective_status: str | None = None
+    risk_class: str | None = None       # trusted class bound by digest v2; None for v1 recovery approvals
+    risk_label: str                     # the stored action label (v1 field ``risk``)
+    policy_set_version: str | None = None
+    environment: dict[str, Any] | None = None
+    target: Any
+    requested_by: str
+    on_behalf_of: str | None = None
+    reason: str
+    expected_effect: str
+    evidence_refs: list[str]
+    report_status: str
+    parameters: dict[str, Any]
+    parameters_masked: bool
+    created_at: str
+    expires_at: str
+    seconds_remaining: int
+    decided_by: str | None = None
+    decision_reason: str | None = None
+
+
+class CancelIn(Strict):
+    reason: str = Field(default="", max_length=300)
+
+
+class OperationOut(BaseModel):
+    operation_id: str
+    kind: str
+    action_type: str
+    state: str
+    state_reason: str
+    version: int
+    risk_class: str
+    risk_rule: str
+    policy_set_version: str
+    environment: dict[str, Any]
+    target: dict[str, Any]
+    parameters: dict[str, Any]
+    parameters_masked: bool
+    evidence_refs: list[str]
+    requested_by: str
+    on_behalf_of: str | None = None
+    incident_id: str | None = None
+    approval_request_id: str | None = None
+    approval_status: str | None = None
+    execution_status: str
+    verification_status: str
+    uncertain_kind: str | None = None
+    ledger_commit_state: str
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+    expires_at: str | None = None
+
+
+class V2DecisionOut(BaseModel):
+    """Result of a decision on a v2 approval. Nothing has executed: execution is started later by the Governance Gateway."""
+    approval: ApprovalItemOut
+    operation: OperationOut | None = None
+    executed: bool = False
+
+
+class CancelOut(BaseModel):
+    approval: ApprovalItemOut | None = None
+    operation: OperationOut | None = None

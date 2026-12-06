@@ -13,7 +13,7 @@ Run every command in **PowerShell**, in the project folder, with the virtual env
 | Python packages | `pip install -r requirements.txt` | installs `sqlalchemy` and `pyodbc` (Phase 2 additions) |
 | `sqlcmd` (optional but used in the exercises) | `sqlcmd -?` | usage text |
 
-If a service is `Stopped`, start it from an **administrator** PowerShell: `Start-Service 'MSSQL$SQLEXPRESS03'`
+If a service is `Stopped`, start it from an **administrator** PowerShell: `Start-Service 'MSSQL$YOUR_INSTANCE'`
 (single quotes - `$` is special in PowerShell). Several instances can coexist; only the one named in `DB_SERVER` is used.
 
 ## 2. Identify the right instance
@@ -21,13 +21,13 @@ If a service is `Stopped`, start it from an **administrator** PowerShell: `Start
 The service name tells you the instance:
 
 * `MSSQLSERVER` = the **default instance**, connect with `localhost`.
-* `MSSQL$SQLEXPRESS03` = **named instance** `SQLEXPRESS03`, connect with `localhost\SQLEXPRESS03` (or `.\SQLEXPRESS03`).
+* `MSSQL$YOUR_INSTANCE` = **named instance** `YOUR_INSTANCE`, connect with `localhost\YOUR_INSTANCE` (or `.\YOUR_INSTANCE`).
 
 Connecting to `localhost` when only named instances exist fails with *"Named Pipes Provider: Could not open a connection"* - that
 means "no default instance", not "SQL Server is broken". Confirm connectivity and authentication mode:
 
 ```powershell
-sqlcmd -S .\SQLEXPRESS03 -E -C -Q "SELECT @@SERVERNAME AS server, SERVERPROPERTY('IsIntegratedSecurityOnly') AS windows_only, LEFT(@@VERSION,60) AS ver"
+sqlcmd -S .\YOUR_INSTANCE -E -C -Q "SELECT @@SERVERNAME AS server, SERVERPROPERTY('IsIntegratedSecurityOnly') AS windows_only, LEFT(@@VERSION,60) AS ver"
 ```
 
 `-E` = Windows authentication, `-C` = trust the server certificate (local only). `windows_only` = `1` means Windows
@@ -69,7 +69,7 @@ git check-ignore -v .env                      # must print a .gitignore rule: .e
 Minimum for your machine (Windows authentication):
 
 ```
-DB_SERVER=localhost\SQLEXPRESS03
+DB_SERVER=localhost\YOUR_INSTANCE
 DB_NAME=dataops_sim
 DB_AUTH_MODE=windows
 DB_TRUST_SERVER_CERTIFICATE=true

@@ -37,6 +37,18 @@ from typing import Any, Callable, Mapping
 from app.governance.ledger import GovernanceLedgerError, GovernanceRecorder
 from app.governance.policy import EvidenceMeta
 from app.recovery.actions import ACTIONS, ActionRejected, ValidatedAction, validate_action
+from app.recovery.approval_integrity import (
+    BindingError,
+    binding_digest_v2,
+    canonical_binding,
+    has_reserved_prefix,
+    key_id,
+    normalise_subject,
+    parse_binding_time,
+    seal_body_v2,
+    separation_violation,
+    verify_binding_v2,
+)
 from app.recovery.auth import ApprovalConfigError, Authenticator, Identity, is_permitted
 from app.recovery.risk_policy import POLICY_PRINCIPAL, POLICY_PRINCIPAL_PREFIX, PolicyDecision
 
@@ -114,6 +126,19 @@ class ApprovalSigner:
             return False
         return hmac.compare_digest(seal, self.seal(**fields))
 
+    # -- digest v2 (Phase 6 DG-06): the body carries a key id so a later key rotation can tell seals apart
+    @property
+    def key_id(self) -> str:
+        return key_id(self._key)
+
+    def seal_v2(self, **fields: str) -> str:
+        return hmac.new(self._key, seal_body_v2(kid=self.key_id, **fields), hashlib.sha256).hexdigest()
+
+    def verify_v2(self, seal: str | None, kid: str | None, **fields: str) -> bool:
+        if not isinstance(seal, str) or kid != self.key_id:  # unknown key: fail closed
+            return False
+        return hmac.compare_digest(seal, self.seal_v2(**fields))
+
 
 # --------------------------------------------------------------------------------------------------- record
 @dataclass(frozen=True)
@@ -189,6 +214,50 @@ def _from_row(row: sqlite3.Row) -> ApprovalRecord:
 _EVIDENCE_SCHEMA = """CREATE TABLE IF NOT EXISTS approval_evidence (
     request_id TEXT PRIMARY KEY, investigation_id TEXT NOT NULL, evidence_json TEXT NOT NULL, recorded_at TEXT NOT NULL)"""
 # One row per attempt to run an operation. A partial unique index lets at most one 'claimed' or 'uncertain' row exist per key.
+# Digest v2 (Phase 6 document 3). One row per v2 approval, keyed by the request it binds. The approval's status lifecycle stays
+# in approval_requests (one source of truth); this row holds only what v2 binds and its seal. Rows without one are v1.
+_BINDING_V2_SCHEMA = """CREATE TABLE IF NOT EXISTS approval_bindings_v2 (
+    request_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE, digest_version INTEGER NOT NULL CHECK (digest_version = 2),
+    binding_json TEXT NOT NULL, binding_digest_v2 TEXT NOT NULL, on_behalf_of TEXT, risk_class TEXT NOT NULL,
+    policy_set_version TEXT NOT NULL, policy_set_digest TEXT NOT NULL, seal_kid TEXT, seal_v2 TEXT, created_at TEXT NOT NULL)"""
+
+
+@dataclass(frozen=True)
+class BindingV2:
+    """The stored v2 binding of one approval request."""
+    request_id: str
+    operation_id: str
+    binding: dict[str, Any]
+    binding_digest_v2: str
+    on_behalf_of: str | None
+    risk_class: str
+    policy_set_version: str
+    policy_set_digest: str
+    seal_kid: str | None
+    seal_v2: str | None
+
+    def digest_matches(self) -> bool:
+        try:
+            return binding_digest_v2(self.binding) == self.binding_digest_v2
+        except BindingError:
+            return False
+
+    def consistent_with(self, record: "ApprovalRecord") -> bool:
+        """The columns copied out of the binding (and the v1 row fields) still say what the binding says."""
+        b = self.binding
+        try:
+            return (b["operation_id"] == self.operation_id and b["risk_class"] == self.risk_class
+                    and b["policy_set_version"] == self.policy_set_version and b["policy_set_digest"] == self.policy_set_digest
+                    and b["requester"]["on_behalf_of"] == self.on_behalf_of
+                    and normalise_subject(b["requester"]["subject"]) == normalise_subject(record.requested_by)
+                    and _ts(parse_binding_time(b["expires_at"])) == record.expires_at
+                    and b["action_type"] == record.action_type
+                    and canonical_json(b["parameters"]) == canonical_json(record.parameters)
+                    and sorted(b["evidence_refs"]) == sorted(record.evidence_refs) and b["report_status"] == record.report_status)
+        except (KeyError, TypeError, ValueError):
+            return False
+
+
 _CLAIM_SCHEMA = """CREATE TABLE IF NOT EXISTS execution_claims (
     claim_id INTEGER PRIMARY KEY AUTOINCREMENT, idempotency_key TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
     decision_id TEXT NOT NULL, state TEXT NOT NULL, claimed_at TEXT NOT NULL, finished_at TEXT)"""
@@ -222,6 +291,7 @@ class SqliteApprovalStore:
             conn.execute(_EVIDENCE_SCHEMA)
             conn.execute(_CLAIM_SCHEMA)
             conn.execute(_CLAIM_INDEX)
+            conn.execute(_BINDING_V2_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=30, isolation_level=None)
@@ -238,6 +308,63 @@ class SqliteApprovalStore:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(f"INSERT INTO approval_requests ({','.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})", values)
             conn.execute("COMMIT")
+
+    def insert_with_binding_v2(self, rec: ApprovalRecord, bound: BindingV2, created_at: str) -> None:
+        """Insert a request and its v2 binding in ONE transaction, so a v2 request can never exist without its binding."""
+        values = (rec.request_id, rec.incident_id, rec.action_type, canonical_json(rec.parameters), rec.target,
+                  canonical_json(list(rec.evidence_refs)), rec.reason, rec.expected_effect, rec.risk,
+                  rec.governance_state, rec.report_status, rec.binding_digest, rec.requested_by, rec.created_at, rec.expires_at,
+                  rec.status, rec.decided_by, rec.decided_at, rec.decision_reason, rec.seal, rec.consumed_at,
+                  rec.consumed_by_decision, rec.ledger_request_entry, rec.ledger_decision_entry)
+        with closing(self._connect()) as conn:  # a failure before COMMIT leaves nothing: closing rolls the transaction back
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(f"INSERT INTO approval_requests ({','.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})", values)
+            conn.execute("INSERT INTO approval_bindings_v2 (request_id, operation_id, digest_version, binding_json, binding_digest_v2, "
+                         "on_behalf_of, risk_class, policy_set_version, policy_set_digest, created_at) VALUES (?,?,2,?,?,?,?,?,?,?)",
+                         (rec.request_id, bound.operation_id, canonical_json(bound.binding), bound.binding_digest_v2,
+                          bound.on_behalf_of, bound.risk_class, bound.policy_set_version, bound.policy_set_digest, created_at))
+            conn.execute("COMMIT")
+
+    def get_binding_v2(self, request_id: str) -> BindingV2 | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT * FROM approval_bindings_v2 WHERE request_id = ?", (request_id,)).fetchone()
+        if row is None:
+            return None
+        return BindingV2(request_id=row["request_id"], operation_id=row["operation_id"], binding=json.loads(row["binding_json"]),
+                         binding_digest_v2=row["binding_digest_v2"], on_behalf_of=row["on_behalf_of"], risk_class=row["risk_class"],
+                         policy_set_version=row["policy_set_version"], policy_set_digest=row["policy_set_digest"],
+                         seal_kid=row["seal_kid"], seal_v2=row["seal_v2"])
+
+    def decide_v2_atomic(self, request_id: str, fields: dict[str, Any], kid: str, seal: str, decided_at: str) -> bool:
+        """Approve a v2 request: the status change and the v2 seal are written in ONE transaction (both tables live in this
+        file), so a crash can never leave a seal on an undecided request, nor an approval without its seal. False (and
+        nothing written) unless the request was still pending, unexpired and unsealed."""
+        assignments = ", ".join(f"{col} = ?" for col in fields)
+        with closing(self._connect()) as conn:  # a failure before COMMIT leaves nothing: closing rolls the transaction back
+            conn.execute("BEGIN IMMEDIATE")
+            decided = conn.execute(f"UPDATE approval_requests SET {assignments} WHERE request_id = ? AND status = ? AND expires_at > ?",
+                                   (*fields.values(), request_id, PENDING, decided_at))
+            sealed = conn.execute("UPDATE approval_bindings_v2 SET seal_kid = ?, seal_v2 = ? WHERE request_id = ? AND seal_v2 IS NULL",
+                                  (kid, seal, request_id)) if decided.rowcount == 1 else None
+            if sealed is None or sealed.rowcount != 1:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute("COMMIT")
+            return True
+
+    def revert_v2_decision(self, request_id: str, seal: str) -> bool:
+        """Undo our own v2 approval whose ledger record failed: status back to pending and our seal removed, together."""
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            reverted = conn.execute("UPDATE approval_requests SET status = ?, seal = NULL, decided_by = NULL, decided_at = NULL "
+                                    "WHERE request_id = ? AND status = ? AND ledger_decision_entry IS NULL", (PENDING, request_id, APPROVED))
+            unsealed = conn.execute("UPDATE approval_bindings_v2 SET seal_kid = NULL, seal_v2 = NULL WHERE request_id = ? AND seal_v2 = ?",
+                                    (request_id, seal)) if reverted.rowcount == 1 else None
+            if unsealed is None or unsealed.rowcount != 1:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute("COMMIT")
+            return True
 
     # -- evidence metadata (bound to the request at creation, re-read at execution)
     def put_evidence(self, request_id: str, investigation_id: str, meta: tuple[EvidenceMeta, ...], recorded_at: str) -> None:
@@ -342,6 +469,48 @@ class ApprovalService:
                        reason: str, governance_state: str, report_status: str, requested_by: str = "agent",
                        caused_by: str | None = None, decision_id: str | None = None, evidence_meta: tuple[EvidenceMeta, ...] = (),
                        investigation_id: str = "") -> ApprovalRecord:
+        record = self._new_record(incident_id=incident_id, action=action, evidence_refs=evidence_refs, reason=reason,
+                                  governance_state=governance_state, report_status=report_status, requested_by=requested_by)
+        return self._register(record, caused_by=caused_by, decision_id=decision_id, evidence_meta=evidence_meta,
+                              investigation_id=investigation_id)
+
+    def create_request_v2(self, *, binding: Mapping[str, Any], incident_id: str, action: ValidatedAction, reason: str,
+                          governance_state: str, caused_by: str | None = None, decision_id: str | None = None,
+                          evidence_meta: tuple[EvidenceMeta, ...] = (), investigation_id: str = "") -> ApprovalRecord:
+        """Create a request bound by digest v2 (Phase 6 document 3). The binding is built by trusted backend code; it is
+        validated against the closed schema and must agree with the validated action and the evidence it cites.
+
+        Only ``recovery_action`` kinds from the existing catalogue can be created here: the database-update action and its
+        permission (D17) arrive with the Gateway milestones. Nothing in the existing recovery workflow calls this method,
+        so existing recovery approvals stay on v1 (OD6-07)."""
+        try:
+            canon = canonical_binding(binding)
+        except BindingError as exc:
+            raise ApprovalDenied("invalid_binding", str(exc)) from exc
+        if canon["kind"] != "recovery_action":
+            raise ApprovalDenied("kind_not_available", canon["kind"])
+        if canon["action_type"] != action.action_type or canonical_json(canon["parameters"]) != canonical_json(dict(action.parameters)):
+            raise ApprovalDenied("binding_action_mismatch")
+        if canon["evidence_set_digest"] != evidence_digest(tuple(evidence_meta)):
+            raise ApprovalDenied("binding_evidence_mismatch")
+        expires = parse_binding_time(canon["expires_at"])
+        now = self.clock()
+        if not now < expires <= now + MAX_TTL:
+            raise ApprovalDenied("invalid_expiry")
+        record = self._new_record(incident_id=incident_id, action=action, evidence_refs=canon["evidence_refs"], reason=reason,
+                                  governance_state=governance_state, report_status=canon["report_status"],
+                                  requested_by=canon["requester"]["subject"], expires_at=expires)
+        bound = BindingV2(request_id=record.request_id, operation_id=canon["operation_id"], binding=canon,
+                          binding_digest_v2=binding_digest_v2(canon), on_behalf_of=canon["requester"]["on_behalf_of"],
+                          risk_class=canon["risk_class"], policy_set_version=canon["policy_set_version"],
+                          policy_set_digest=canon["policy_set_digest"], seal_kid=None, seal_v2=None)
+        if not bound.consistent_with(record):
+            raise ApprovalDenied("binding_action_mismatch")
+        return self._register(record, caused_by=caused_by, decision_id=decision_id, evidence_meta=evidence_meta,
+                              investigation_id=investigation_id, bound=bound)
+
+    def _new_record(self, *, incident_id: str, action: ValidatedAction, evidence_refs: Any, reason: str, governance_state: str,
+                    report_status: str, requested_by: str, expires_at: datetime | None = None) -> ApprovalRecord:
         if not isinstance(incident_id, str) or not _ID_RE.match(incident_id):
             raise ApprovalDenied("invalid_incident_id")
         refs = tuple(evidence_refs)
@@ -357,22 +526,33 @@ class ApprovalService:
             raise ApprovalDenied("invalid_report_status")
         now = self.clock()
         request_id = "apr-" + uuid.uuid4().hex
-        record = ApprovalRecord(
+        return ApprovalRecord(
             request_id=request_id, incident_id=incident_id, action_type=action.action_type,
             parameters=dict(action.parameters), target=action.target, evidence_refs=refs, reason=_clean(reason, 500),
             expected_effect=action.expected_effect, risk=action.risk, governance_state=_clean(governance_state, 40), report_status=report_status,
             binding_digest=binding_digest(incident_id, action.action_type, action.parameters, action.target, refs,
                                           report_status),
-            requested_by=_clean(requested_by, 64), created_at=_ts(now), expires_at=_ts(now + self.ttl), status=PENDING)
-        entry = self.recorder.monitor(decision_id=decision_id or request_id, drift=False, caused_by=caused_by,
-                                      outcome="approval_requested", request_id=request_id, action=action.action_type,
-                                      target=action.target, risk=action.risk, binding_digest=record.binding_digest,
+            requested_by=_clean(requested_by, 64), created_at=_ts(now),
+            expires_at=_ts(expires_at if expires_at is not None else now + self.ttl), status=PENDING)
+
+    def _register(self, record: ApprovalRecord, *, caused_by: str | None, decision_id: str | None,
+                  evidence_meta: tuple[EvidenceMeta, ...], investigation_id: str, bound: "BindingV2 | None" = None) -> ApprovalRecord:
+        """Record the request in the ledger FIRST, then store it. A v2 request is stored together with its binding."""
+        v2 = {} if bound is None else {"digest_version": "2", "binding_digest_v2": bound.binding_digest_v2,
+                                       "operation_id": bound.operation_id, "risk_class": bound.risk_class,
+                                       "policy_set_version": bound.policy_set_version}
+        entry = self.recorder.monitor(decision_id=decision_id or record.request_id, drift=False, caused_by=caused_by,
+                                      outcome="approval_requested", request_id=record.request_id, action=record.action_type,
+                                      target=record.target, risk=record.risk, binding_digest=record.binding_digest,
                                       expires_at=record.expires_at,
-                                      idempotency_key=idempotency_key(incident_id, action.action_type, action.parameters, action.target),
-                                      evidence_digest=evidence_digest(tuple(evidence_meta)))
+                                      idempotency_key=idempotency_key(record.incident_id, record.action_type, record.parameters, record.target),
+                                      evidence_digest=evidence_digest(tuple(evidence_meta)), **v2)
         record = replace(record, ledger_request_entry=entry.entry_id)
-        self.store.insert(record)
-        self.store.put_evidence(request_id, investigation_id, tuple(evidence_meta), _ts(now))
+        if bound is None:
+            self.store.insert(record)
+        else:
+            self.store.insert_with_binding_v2(record, bound, record.created_at)
+        self.store.put_evidence(record.request_id, investigation_id, tuple(evidence_meta), record.created_at)
         return record
 
     # -- decisions -----------------------------------------------------------------------------------
@@ -386,7 +566,7 @@ class ApprovalService:
         if identity is None:
             self._note_attempt(record, "unauthenticated", None)
             raise ApprovalDenied("unauthenticated")
-        if identity.subject.startswith(POLICY_PRINCIPAL_PREFIX):  # a person can never present as the policy principal
+        if identity.subject.startswith(POLICY_PRINCIPAL_PREFIX) or has_reserved_prefix(identity.subject):  # never a policy, agent or service principal
             self._note_attempt(record, "not_permitted", identity.subject)
             raise ApprovalDenied("not_permitted")
         spec = ACTIONS.get(record.action_type)
@@ -425,7 +605,13 @@ class ApprovalService:
 
     def _decide(self, request_id: str, credential: object, reason: str, *, approve: bool) -> ApprovalRecord:
         record, identity = self._authorise(request_id, credential)
-        if record.binding_digest != record.recomputed_digest():
+        bound = self.store.get_binding_v2(request_id)
+        violation = separation_violation(identity.subject, record.requested_by, bound.on_behalf_of if bound else None)
+        if violation:  # D22 / Phase 6 ID-05: enforced by the backend, whatever the user interface shows
+            self._note_attempt(record, violation, identity.subject)
+            raise ApprovalDenied(violation)
+        if record.binding_digest != record.recomputed_digest() or (
+                bound is not None and not (bound.digest_matches() and bound.consistent_with(record))):
             self._note_attempt(record, "binding_mismatch", identity.subject)
             raise ApprovalDenied("binding_mismatch")
         now = self.clock()
@@ -444,7 +630,16 @@ class ApprovalService:
             fields["seal"] = self.signer.seal(request_id=request_id, digest=record.binding_digest,
                                               approver=identity.subject, decided_at=decided_at,
                                               expires_at=record.expires_at, decision="approved")
-        if not self.store.update_where(request_id, fields, "status = ? AND expires_at > ?", (PENDING, decided_at)):
+        seal_v2 = None
+        if approve and bound is not None:
+            seal_v2 = self.signer.seal_v2(request_id=request_id, operation_id=bound.operation_id,
+                                          binding_digest=bound.binding_digest_v2, risk_class=bound.risk_class,
+                                          policy_set_version=bound.policy_set_version, approver=identity.subject,
+                                          decided_at=decided_at, expires_at=bound.binding["expires_at"], decision="approved")
+            won = self.store.decide_v2_atomic(request_id, fields, self.signer.key_id, seal_v2, decided_at)
+        else:
+            won = self.store.update_where(request_id, fields, "status = ? AND expires_at > ?", (PENDING, decided_at))
+        if not won:
             raise ApprovalDenied("not_pending", "changed concurrently")
         try:
             entry = self.recorder.monitor(
@@ -455,7 +650,9 @@ class ApprovalService:
             if not self.store.update_where(request_id, {"ledger_decision_entry": entry.entry_id}, "status = ?", (new_status,)):
                 raise GovernanceLedgerError("could not link the decision to its ledger entry")
         except GovernanceLedgerError as exc:
-            if approve:  # best-effort revert; if it fails the approval stays unusable (no ledger_decision_entry)
+            if seal_v2 is not None:  # v2: status and seal reverted together
+                self.store.revert_v2_decision(request_id, seal_v2)
+            elif approve:  # best-effort revert; if it fails the approval stays unusable (no ledger_decision_entry)
                 self.store.update_where(request_id, {"status": PENDING, "seal": None, "decided_by": None, "decided_at": None},
                                        "status = ? AND ledger_decision_entry IS NULL", (APPROVED,))
             raise ApprovalDenied("ledger_error", type(exc).__name__) from exc
@@ -522,12 +719,57 @@ class ApprovalService:
                               outcome="approval_cancelled", request_id=request_id, approver=identity.subject)
         return self.store.get(request_id)  # type: ignore[return-value]
 
+    def is_v2(self, request_id: str) -> bool:
+        return isinstance(request_id, str) and bool(_REQ_RE.match(request_id)) and self.store.get_binding_v2(request_id) is not None
+
+    def cancel_v2(self, request_id: str, credential: object, reason: str = "") -> ApprovalRecord:
+        """Withdraw a v2 request before any execution claim (Phase 6 AP-09). Allowed to the requester or the person who
+        instructed the agent (their own request) and to a person holding the action's approval permission. Never for v1
+        recovery approvals (D14), never after a claim exists, never by a policy or service principal."""
+        if not isinstance(request_id, str) or not _REQ_RE.match(request_id):
+            raise ApprovalDenied("not_found")
+        record = self.store.get(request_id)
+        if record is None:
+            raise ApprovalDenied("not_found")
+        bound = self.store.get_binding_v2(request_id)
+        if bound is None:
+            raise ApprovalDenied("not_available_for_v1")
+        identity = self.auth.authenticate(credential)
+        if identity is None:
+            self._note_attempt(record, "unauthenticated", None)
+            raise ApprovalDenied("unauthenticated")
+        who = normalise_subject(identity.subject)
+        own = who in {normalise_subject(record.requested_by), normalise_subject(bound.on_behalf_of)} - {""}
+        spec = ACTIONS.get(record.action_type)
+        if who.startswith(("policy:", "service:")) or not (own or (
+                not has_reserved_prefix(identity.subject) and spec is not None and is_permitted(identity.roles, spec.permission))):
+            self._note_attempt(record, "not_permitted", identity.subject)
+            raise ApprovalDenied("not_permitted")
+        if record.status not in (PENDING, APPROVED) or self.store.claim_state(request_id) is not None:
+            raise ApprovalDenied("not_cancellable", record.status)
+        if not self.store.update_where(request_id, {"status": CANCELLED, "decided_by": identity.subject,
+                                                    "decision_reason": _clean(reason, 300)},
+                                       "status = ? AND consumed_at IS NULL", (record.status,)):
+            raise ApprovalDenied("not_cancellable", "changed concurrently")
+        try:
+            self.recorder.monitor(decision_id=request_id, drift=False, caused_by=record.ledger_request_entry,
+                                  outcome="approval_cancelled", request_id=request_id, approver=identity.subject,
+                                  digest_version="2", operation_id=bound.operation_id, own_request=str(own).lower())
+        except GovernanceLedgerError as exc:  # the cancellation must be recorded to stand: restore the previous state
+            self.store.update_where(request_id, {"status": record.status, "decided_by": record.decided_by,
+                                                 "decision_reason": record.decision_reason}, "status = ?", (CANCELLED,))
+            raise ApprovalDenied("ledger_error", type(exc).__name__) from exc
+        return self.store.get(request_id)  # type: ignore[return-value]
+
     # -- verification (read-only) ----------------------------------------------------------------------
     def check(self, request_id: str) -> ApprovalCheck:
         record = self.store.get(request_id) if isinstance(request_id, str) and _REQ_RE.match(request_id) else None
         if record is None:
             return ApprovalCheck("missing", "no such request")
         if record.binding_digest != record.recomputed_digest():
+            return ApprovalCheck("invalid", "binding_mismatch", record)
+        bound = self.store.get_binding_v2(record.request_id)
+        if bound is not None and not (bound.digest_matches() and bound.consistent_with(record)):
             return ApprovalCheck("invalid", "binding_mismatch", record)
         if validate_action_safely(record) is None:
             return ApprovalCheck("invalid", "action_no_longer_valid", record)
@@ -543,6 +785,16 @@ class ApprovalService:
         if not record.decided_by or not record.decided_at or not self.signer.verify(
                 record.seal, request_id=record.request_id, digest=record.binding_digest, approver=record.decided_by,
                 decided_at=record.decided_at, expires_at=record.expires_at, decision="approved"):
+            return ApprovalCheck("invalid", "seal_invalid", record)
+        if not record.decided_by.startswith(POLICY_PRINCIPAL_PREFIX):  # re-checked at claim and consume, not only at decision
+            violation = separation_violation(record.decided_by, record.requested_by, bound.on_behalf_of if bound else None)
+            if violation:
+                return ApprovalCheck("invalid", violation, record)
+        if bound is not None and not self.signer.verify_v2(
+                bound.seal_v2, bound.seal_kid, request_id=record.request_id, operation_id=bound.operation_id,
+                binding_digest=bound.binding_digest_v2, risk_class=bound.risk_class,
+                policy_set_version=bound.policy_set_version, approver=record.decided_by, decided_at=record.decided_at,
+                expires_at=bound.binding["expires_at"], decision="approved"):
             return ApprovalCheck("invalid", "seal_invalid", record)
         if not record.ledger_decision_entry:
             return ApprovalCheck("invalid", "decision_not_recorded", record)
@@ -572,6 +824,8 @@ class ApprovalService:
         verdict = self.check(request_id)
         if verdict.state != "approved_valid" or verdict.record is None:
             raise ApprovalDenied(verdict.state, verdict.reason)
+        if self.store.get_binding_v2(request_id) is not None:
+            raise ApprovalDenied("digest_v2_requires_consume_v2")
         if not hmac.compare_digest(verdict.record.binding_digest, expected_digest):
             raise ApprovalDenied("binding_mismatch", "approval is for a different action")
         now = _ts(self.clock())
@@ -579,6 +833,34 @@ class ApprovalService:
             request_id, {"status": CONSUMED, "consumed_at": now, "consumed_by_decision": _clean(decision_id, 64)},
             "status = ? AND expires_at > ? AND ledger_decision_entry IS NOT NULL AND binding_digest = ?",
             (APPROVED, now, expected_digest))
+        if not won:
+            raise ApprovalDenied("consumed", "approval already used or no longer valid")
+        return self.store.get(request_id)  # type: ignore[return-value]
+
+    def consume_v2(self, request_id: str, decision_id: str, *, expected_digest_v2: str, operation_id: str,
+                   active_policy: tuple[str, str], current_binding: Mapping[str, Any] | None = None) -> ApprovalRecord:
+        """Atomically spend a v2 approval. Everything ``check`` verifies, plus (Phase 6 document 3 §4 and §6): the expected
+        v2 digest and operation id, the ACTIVE policy set (version and digest), and, when given, the operation rebuilt from
+        current server state. The final UPDATE re-asserts the v2 predicates, so exactly one caller can win."""
+        verdict = self.check(request_id)
+        if verdict.state != "approved_valid" or verdict.record is None:
+            raise ApprovalDenied(verdict.state, verdict.reason)
+        bound = self.store.get_binding_v2(request_id)
+        if bound is None:
+            raise ApprovalDenied("not_a_v2_approval")
+        problem = verify_binding_v2(bound.binding, bound.binding_digest_v2, now=self.clock(), active_policy=active_policy,
+                                    current_binding=current_binding)
+        if problem:
+            raise ApprovalDenied(problem)  # expired, policy_set_changed, target_changed, ...
+        if not (hmac.compare_digest(bound.binding_digest_v2, expected_digest_v2) and hmac.compare_digest(bound.operation_id, operation_id)):
+            raise ApprovalDenied("binding_mismatch", "approval is for a different operation")
+        now = _ts(self.clock())
+        won = self.store.update_where(
+            request_id, {"status": CONSUMED, "consumed_at": now, "consumed_by_decision": _clean(decision_id, 64)},
+            "status = ? AND expires_at > ? AND ledger_decision_entry IS NOT NULL AND binding_digest = ? AND EXISTS ("
+            "SELECT 1 FROM approval_bindings_v2 b WHERE b.request_id = approval_requests.request_id AND b.binding_digest_v2 = ? "
+            "AND b.operation_id = ? AND b.policy_set_version = ? AND b.policy_set_digest = ? AND b.seal_v2 IS NOT NULL)",
+            (APPROVED, now, verdict.record.binding_digest, expected_digest_v2, operation_id, active_policy[0], active_policy[1]))
         if not won:
             raise ApprovalDenied("consumed", "approval already used or no longer valid")
         return self.store.get(request_id)  # type: ignore[return-value]

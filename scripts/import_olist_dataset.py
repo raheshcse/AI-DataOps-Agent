@@ -25,81 +25,7 @@ DATA_DIR = Path("docs") / "E-Commerce Dataset"
 TARGET_DB = "dataops_ecommerce_demo"
 CHUNK_SIZE = 10_000
 
-# Each CSV is mapped to an explicit destination table and schema.
-FILES = {
-    "olist_customers_dataset.csv": ("ecom_customers", {
-        "customer_id": NVARCHAR(32),
-        "customer_unique_id": NVARCHAR(32),
-        "customer_zip_code_prefix": NVARCHAR(10),
-        "customer_city": Unicode(100),
-        "customer_state": NVARCHAR(2),
-    }),
-    "olist_geolocation_dataset.csv": ("ecom_geolocation", {
-        "geolocation_zip_code_prefix": NVARCHAR(10),
-        "geolocation_lat": Numeric(10, 7),
-        "geolocation_lng": Numeric(10, 7),
-        "geolocation_city": Unicode(100),
-        "geolocation_state": NVARCHAR(2),
-    }),
-    "olist_orders_dataset.csv": ("ecom_orders", {
-        "order_id": NVARCHAR(32),
-        "customer_id": NVARCHAR(32),
-        "order_status": NVARCHAR(30),
-        "order_purchase_timestamp": DateTime(),
-        "order_approved_at": DateTime(),
-        "order_delivered_carrier_date": DateTime(),
-        "order_delivered_customer_date": DateTime(),
-        "order_estimated_delivery_date": DateTime(),
-    }),
-    "olist_order_items_dataset.csv": ("ecom_order_items", {
-        "order_id": NVARCHAR(32),
-        "order_item_id": Integer(),
-        "product_id": NVARCHAR(32),
-        "seller_id": NVARCHAR(32),
-        "shipping_limit_date": DateTime(),
-        "price": Numeric(12, 2),
-        "freight_value": Numeric(12, 2),
-    }),
-    "olist_order_payments_dataset.csv": ("ecom_order_payments", {
-        "order_id": NVARCHAR(32),
-        "payment_sequential": Integer(),
-        "payment_type": NVARCHAR(30),
-        "payment_installments": Integer(),
-        "payment_value": Numeric(12, 2),
-    }),
-    "olist_order_reviews_dataset.csv": ("ecom_order_reviews", {
-        "review_id": NVARCHAR(32),
-        "order_id": NVARCHAR(32),
-        "review_score": SmallInteger(),
-        "review_comment_title": Unicode(2000),
-        "review_comment_message": Unicode(4000),
-        "review_creation_date": DateTime(),
-        "review_answer_timestamp": DateTime(),
-    }),
-    "olist_products_dataset.csv": ("ecom_products", {
-        "product_id": NVARCHAR(32),
-        "product_category_name": Unicode(100),
-        "product_name_lenght": Integer(),
-        "product_description_lenght": Integer(),
-        "product_photos_qty": Integer(),
-        "product_weight_g": Integer(),
-        "product_length_cm": Integer(),
-        "product_height_cm": Integer(),
-        "product_width_cm": Integer(),
-    }),
-    "olist_sellers_dataset.csv": ("ecom_sellers", {
-        "seller_id": NVARCHAR(32),
-        "seller_zip_code_prefix": NVARCHAR(10),
-        "seller_city": Unicode(100),
-        "seller_state": NVARCHAR(2),
-    }),
-    "product_category_name_translation.csv": (
-        "ecom_category_translation", {
-            "product_category_name": Unicode(100),
-            "product_category_name_english": Unicode(100),
-        }
-    ),
-}
+from app.db.ecommerce_schema import FILES  # noqa: E402  (the table structure lives in one place)
 
 
 def main() -> int:
@@ -109,11 +35,14 @@ def main() -> int:
         action="store_true",
         help="Validate CSV files and destination without writing to SQL Server.",
     )
+    parser.add_argument("--data-dir", type=Path, default=None,
+                        help="Folder holding the original Olist CSV files (default: docs/E-Commerce Dataset).")
     args = parser.parse_args()
+    data_dir = args.data_dir or DATA_DIR
 
     missing = [
         filename for filename in FILES
-        if not (DATA_DIR / filename).is_file()
+        if not (data_dir / filename).is_file()
     ]
     if missing:
         print("Missing CSV files:")
@@ -142,7 +71,7 @@ def main() -> int:
             return 2
 
         print(f"Target database: {TARGET_DB}")
-        print(f"CSV directory: {DATA_DIR.resolve()}")
+        print(f"CSV directory: {data_dir.resolve()}")
         print(f"Batch size: {CHUNK_SIZE:,}")
         print("Preflight passed: none of the target tables exist.")
 
@@ -151,7 +80,7 @@ def main() -> int:
             for filename, (table, schema) in FILES.items():
                 total = 0
                 for chunk in pd.read_csv(
-                    DATA_DIR / filename,
+                    data_dir / filename,
                     chunksize=CHUNK_SIZE,
                     dtype={
                         column: "string"
@@ -180,7 +109,7 @@ def main() -> int:
             return 0
 
         for filename, (table, schema) in FILES.items():
-            path = DATA_DIR / filename
+            path = data_dir / filename
             print(f"\nImporting {filename} -> {table}")
 
             total = 0

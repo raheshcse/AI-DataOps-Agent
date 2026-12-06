@@ -213,10 +213,10 @@ Stage 4.4 could not do this itself: the assistant's shell is a Linux VM with no 
 authentication, so it cannot connect as `<machine>\dq_reader`, and no other account may be used. **No live validation has been
 run; nothing below has been verified live.**
 
-Prerequisites: SQL Server `RaheshLaptop\SQLEXPRESS03` running; `ODBC Driver 18 for SQL Server`; a Python 3.10+ environment with
+Prerequisites: SQL Server `YOUR_SQL_SERVER_HOST\YOUR_INSTANCE` running; `ODBC Driver 18 for SQL Server`; a Python 3.10+ environment with
 `requirements-reader.txt` installed; a validation checkout that contains the proposed changes (apply
 `stage44_proposed.diff` to a copy you choose, NOT the project you rely on, e.g. with `patch -p1 < stage44_proposed.diff`); a
-`.env` there with `DB_AUTH_MODE=windows` and `DB_SERVER=localhost\SQLEXPRESS03` and no password (`DB_NAME` is ignored by the
+`.env` there with `DB_AUTH_MODE=windows` and `DB_SERVER=localhost\YOUR_INSTANCE` and no password (`DB_NAME` is ignored by the
 Ecommerce path); `allow_unverified_read_only` must stay false; the reader account must be able to read the checkout and the
 Python environment.
 
@@ -229,7 +229,7 @@ allow-list of variables (on Windows: `PATH`, `PATHEXT`, `APPDATA`, `LOCALAPPDATA
 and a few similar ones). **Variables you `set` in the shell, such as `DB_SERVER`, `DB_DRIVER`, `DB_ENCRYPT`,
 `DB_TRUST_SERVER_CERTIFICATE` and `DB_LOGIN_TIMEOUT_SECONDS`, are not passed on.** The server reads its configuration from a
 `.env` file in the checkout root; with no `.env` it falls back to its defaults (`DB_SERVER=localhost`, which is the default
-instance and not `SQLEXPRESS03`; encryption on; server certificate not trusted).
+instance and not `YOUR_INSTANCE`; encryption on; server certificate not trusted).
 
 *Symptom:* the identity is correct (`whoami` prints `<machine>\dq_reader`, `sqlcmd` connects) but the tool returns
 `ECOM-GUARD-REFUSED` with `connection_failed`. A longer `DB_LOGIN_TIMEOUT_SECONDS` does not help, because the child never sees it.
@@ -242,7 +242,7 @@ instance and not `SQLEXPRESS03`; encryption on; server certificate not trusted).
    ```bat
    cd /d <validation checkout>
    echo DB_AUTH_MODE=windows>.env
-   echo DB_SERVER=localhost\SQLEXPRESS03>>.env
+   echo DB_SERVER=localhost\YOUR_INSTANCE>>.env
    echo DB_DRIVER=ODBC Driver 18 for SQL Server>>.env
    echo DB_ENCRYPT=true>>.env
    echo DB_TRUST_SERVER_CERTIFICATE=true>>.env
@@ -303,12 +303,12 @@ connection settings; it cannot relax any of these checks.
 6. OLIST-008 comparison (read-only, aggregate counts only). Run it yourself, NOT through the MCP server, **as `dq_reader`
    against `dataops_ecommerce_demo`** (the query is the one in the OLIST-008 section above):
    - *sqlcmd (in the `dq_reader` shell from step 3):*
-     `sqlcmd -S localhost\SQLEXPRESS03 -d dataops_ecommerce_demo -E -C -b -i olist008_aggregate.sql`
+     `sqlcmd -S localhost\YOUR_INSTANCE -d dataops_ecommerce_demo -E -C -b -i olist008_aggregate.sql`
      (`-E` = Windows authentication as the current process identity, `-C` trusts the local certificate, `-b` fails on error).
-     First run `sqlcmd -S localhost\SQLEXPRESS03 -d dataops_ecommerce_demo -E -C -Q "SELECT SUSER_SNAME(), DB_NAME()"` and
+     First run `sqlcmd -S localhost\YOUR_INSTANCE -d dataops_ecommerce_demo -E -C -Q "SELECT SUSER_SNAME(), DB_NAME()"` and
      confirm it prints `<machine>\dq_reader` and `dataops_ecommerce_demo`; if not, stop.
    - *SSMS:* SSMS must itself run as `dq_reader` (start it from the same `runas` shell; "Run as different user" works, `runas
-     /netonly` does not). Connect with Windows Authentication to `localhost\SQLEXPRESS03`, choose database
+     /netonly` does not). Connect with Windows Authentication to `localhost\YOUR_INSTANCE`, choose database
      `dataops_ecommerce_demo` in the connection's *Options* tab, run `SELECT SUSER_SNAME(), DB_NAME();` first, and only then run
      the aggregate query. Do not run it under your own or an administrator login.
 7. Send back the JSON record (it contains no names or identifiers) and the console output.

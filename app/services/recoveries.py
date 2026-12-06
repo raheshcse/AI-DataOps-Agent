@@ -192,7 +192,7 @@ def denial_status(code: str) -> int:
     """HTTP status for an ApprovalDenied code."""
     if code == "unauthenticated":
         return 401
-    if code == "not_permitted":
+    if code in ("not_permitted", "requester_cannot_approve", "instructing_person_cannot_approve", "agent_cannot_approve"):
         return 403
     if code == "not_found":
         return 404

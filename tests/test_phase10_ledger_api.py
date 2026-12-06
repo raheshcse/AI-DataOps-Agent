@@ -113,10 +113,11 @@ def test_rule_and_terminal_fields_appear_only_where_recorded(api):
     e = api()
     violate(e)
     items = e.get("/ledger/events?order=asc&limit=50", "viewer").json()["items"]
-    assert [i["entry_type"] for i in items] == ["MONITOR", "VERIFICATION", "TERMINAL"]
-    assert items[0]["rule_id"] == "action_within_allowlist" and items[0]["outcome"] == "invariant_violated"
-    assert items[1]["result"] == "INSUFFICIENT" and items[2]["terminal_state"] == "automation_suspended"
-    assert e.get("/ledger/events?rule_id=action_within_allowlist", "viewer").json()["total"] == 3
+    assert [i["entry_type"] for i in items] == ["MONITOR", "MONITOR", "PRE_NODE", "VERIFICATION", "TERMINAL"]
+    assert items[0]["rule_id"] == "no_execution_while_suspended" and items[0]["outcome"] is None  # a passed gate
+    assert items[1]["rule_id"] == "action_within_allowlist" and items[1]["outcome"] == "invariant_violated"
+    assert items[3]["result"] == "INSUFFICIENT" and items[4]["terminal_state"] == "automation_suspended"
+    assert e.get("/ledger/events?rule_id=action_within_allowlist", "viewer").json()["total"] == 4
     assert e.get("/ledger/summary", "viewer").json()["suspended"] is True
 
 

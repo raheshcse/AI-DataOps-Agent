@@ -121,3 +121,20 @@ def check_connection(engine: Engine) -> None:
             "Could not connect to SQL Server. Check that the service is running, the "
             "server/instance name, the ODBC driver and the credentials."
         ) from exc
+
+
+def connection_safety_problems(settings: Settings) -> list[str]:
+    """Unsafe TLS settings for provisioning. Empty list = acceptable. Messages are safe to show (no values).
+
+    Trusting the server certificate is a local-development convenience for SQL Server's self-signed certificate. It must not
+    be combined with a remote server or with APP_ENV=production, and a remote connection must stay encrypted.
+    """
+    problems: list[str] = []
+    remote = not is_local_server(settings.db_server)
+    if settings.db_trust_server_certificate and remote:
+        problems.append("DB_TRUST_SERVER_CERTIFICATE=true with a non-local DB_SERVER: use a certificate the client trusts instead.")
+    if settings.db_trust_server_certificate and settings.app_env == "production":
+        problems.append("DB_TRUST_SERVER_CERTIFICATE=true with APP_ENV=production.")
+    if remote and not settings.db_encrypt:
+        problems.append("DB_ENCRYPT=false with a non-local DB_SERVER: remote connections must be encrypted.")
+    return problems

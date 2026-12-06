@@ -17,6 +17,9 @@ from app.governance import (
 )
 from app.governance.actions import UnauthorisedExecution
 from app.governance.gates import DENIAL_KEYS
+from app.governance.policy import INVARIANT_ALLOWLIST as ALLOWLIST
+from app.governance.policy import INVARIANT_SUSPENDED as SUSPENDED
+from app.governance.policy import PRE_NODE_NAME as PRE_NODE
 from tests.governance_support import ACTION, AUTHORITY, EVIDENCE, good, make, types
 
 
@@ -30,9 +33,16 @@ def test_an_approved_action_reaches_the_stub_after_the_ledger_records_authorisat
     assert result.outcome == "executed" and result.executed and result.approved
     assert len(runner.executed) == 1 and runner.executed[0][0] == ACTION
     entries = list(rec.ledger.store.all_entries())
-    assert [e.entry_type.value for e in entries] == ["MONITOR", "MONITOR"]
-    assert runner.executed[0][1] == entries[0].entry_id  # the stub was handed the authorisation entry
-    assert entries[1].caused_by == entries[0].entry_id
+    assert [e.entry_type.value for e in entries] == ["MONITOR"] * 5
+    *gates, authorised, done = entries
+    # one standard gate-decision record per gate, in gate order, each linked to the one before
+    assert [g.payload["primitive_name"] for g in gates] == [SUSPENDED, ALLOWLIST, PRE_NODE]
+    assert all(g.payload["allowed"] is True and g.payload["rules_version"] for g in gates)
+    assert gates[1].caused_by == gates[0].entry_id and gates[2].caused_by == gates[1].entry_id
+    assert gates[2].payload["gamma_basis"] == "binary_preconditions" and "required_gamma_hat" in gates[2].payload
+    assert authorised.caused_by == gates[2].entry_id  # F1: every gate is recorded before the authorisation
+    assert runner.executed[0][1] == authorised.entry_id  # the stub was handed the authorisation entry
+    assert done.caused_by == authorised.entry_id
     assert not any(e.payload.get("drift_detected") for e in entries)
     assert rec.ledger.verify_integrity() and rec.ledger.audit().all_passed
 
@@ -46,8 +56,10 @@ def test_a_prenode_denial_routes_to_human_review_without_the_side_effect(tmp_pat
     assert result.outcome == "denied_human_review" and not result.executed and result.reasons
     assert runner.executed == []
     entries = list(rec.ledger.store.all_entries())
-    assert [e.entry_type.value for e in entries] == ["MONITOR", "PRE_NODE", "VERIFICATION"]
-    monitor, pre, ver = entries
+    assert [e.entry_type.value for e in entries] == ["MONITOR", "MONITOR", "MONITOR", "PRE_NODE", "VERIFICATION"]
+    _, _, monitor, pre, ver = entries
+    assert monitor.payload["primitive_name"] == PRE_NODE and monitor.payload["allowed"] is False
+    assert monitor.payload["gamma_hat"] == 0.0
     assert monitor.payload["drift_detected"] is True  # exactly because a PRE_NODE follows
     assert pre.caused_by == monitor.entry_id and ver.caused_by == pre.entry_id
     assert ver.payload["result"] == "SUFFICIENT"  # governance worked
@@ -68,10 +80,13 @@ def test_an_invariant_violation_enters_the_terminal_state_even_with_an_approval(
     result = service.govern_sync(good(action="drop_all_tables"))
     assert result.outcome == "terminal_suspended" and not result.executed
     assert runner.executed == []
-    monitor, ver, terminal = list(rec.ledger.store.all_entries())
-    assert (monitor.entry_type.value, ver.entry_type.value, terminal.entry_type.value) == ("MONITOR", "VERIFICATION", "TERMINAL")
-    assert monitor.payload["drift_detected"] is False
-    assert ver.payload["result"] == "INSUFFICIENT" and ver.caused_by == monitor.entry_id
+    passed, monitor, block, ver, terminal = list(rec.ledger.store.all_entries())
+    assert [e.entry_type.value for e in (passed, monitor, block, ver, terminal)] == \
+        ["MONITOR", "MONITOR", "PRE_NODE", "VERIFICATION", "TERMINAL"]
+    assert passed.payload["primitive_name"] == SUSPENDED and passed.payload["allowed"] is True
+    assert monitor.payload["primitive_name"] == ALLOWLIST and monitor.payload["allowed"] is False
+    assert monitor.payload["drift_detected"] is True and block.caused_by == monitor.entry_id
+    assert ver.payload["result"] == "INSUFFICIENT" and ver.caused_by == block.entry_id
     assert terminal.caused_by == ver.entry_id
     assert rec.ledger.verify_integrity()  # the chain is intact, but the incident is open:
     report = rec.ledger.audit()
@@ -87,7 +102,7 @@ def test_nothing_runs_while_suspended_and_a_callers_not_suspended_claim_is_ignor
     result = service.govern_sync(good(suspended=False))
     assert result.outcome == "refused_suspended" and not result.executed
     assert runner.executed == []
-    assert types(rec)[count:] == ["MONITOR"]  # recorded, but no second TERMINAL
+    assert types(rec)[count:] == ["MONITOR", "PRE_NODE", "VERIFICATION"]  # the refusal and that it held; no second TERMINAL
     assert types(rec).count("TERMINAL") == 1
 
 
@@ -164,7 +179,7 @@ def test_a_ledger_write_failure_blocks_the_action_before_the_side_effect(tmp_pat
 
 def test_a_failed_post_execution_record_is_reported_as_an_error_not_a_success(tmp_path):
     service, rec, runner = make(tmp_path)
-    rec.ledger.store = FailingStore(rec.ledger.store, allow=1)  # authorisation is written, the executed record fails
+    rec.ledger.store = FailingStore(rec.ledger.store, allow=4)  # 3 gate records + authorisation written, the executed record fails
     result = service.govern_sync(good())
     assert result.outcome == "governance_error"
     assert result.executed is True and len(runner.executed) == 1  # honest: the stub did run
@@ -211,7 +226,7 @@ def test_an_unexpected_escaped_denial_is_a_block_not_a_crash(tmp_path):
 
 def test_suspension_holds_in_process_even_if_the_terminal_write_fails(tmp_path):
     service, rec, runner = make(tmp_path)
-    rec.ledger.store = FailingStore(rec.ledger.store, allow=2)  # MONITOR and VERIFICATION written, TERMINAL fails
+    rec.ledger.store = FailingStore(rec.ledger.store, allow=4)  # 2 gate records, PRE_NODE and VERIFICATION written, TERMINAL fails
     assert service.govern_sync(good(action="drop_all_tables")).outcome == "governance_error"
     rec.ledger.store = rec.ledger.store.inner  # the disk recovers
     assert service.govern_sync(good()).outcome == "refused_suspended" and runner.executed == []

@@ -10,20 +10,40 @@ ends in a terminal state that only a named human can clear, and every decision i
 that can be audited afterwards. Nothing here reads model confidence as permission.
 
 ## Package selection and pins
-Python + LangGraph `StateGraph` means the **VSL-Langgraph** adapter only. It installs `super-semantics-vsl` (import
-name `vsl_core`) itself. Do not pin Core separately (two direct URLs can fail to resolve) and do not
-`pip install vsl-core` (an unrelated stub). The LangChain, MAF and JS adapters and the hosted-ledger client are not used.
+Python + LangGraph `StateGraph` means the **VSL-Langgraph** adapter only. The LangChain, MAF and JS adapters are not used.
+Both packages come from PyPI at exact versions (`requirements.txt`; no floating or git pins):
 
 ```
-vsl-langgraph @ git+https://github.com/supersemantics/VSL-Langgraph.git@72379e9300597b23a340ad9d479502d8603c28ce
+super-semantics-vsl==0.4.0    # import name vsl_core
+vsl-langgraph==0.2.0          # requires super-semantics-vsl>=0.4,<0.5
 ```
 
-**Core drift.** The adapter leaves Core unpinned, so pip resolves Core's current `main` (`6c0e525`, which adds an
-optional immudb store), not the spec's `a5fcfc7`. Phase 6 was tested against both (see Tests). `python -m app.governance.audit_cli`
-prints the installed VSL commits so a different resolution is visible. Pinning Core as a second URL is a future option if
-resolution proves stable.
+Do not `pip install vsl-core` (an unrelated stub). Core is pinned next to the adapter on purpose, so the pair is explicit and
+reproducible. The app refuses to start on a Core without the 0.4.0 features it relies on (`write_gate_decision`,
+`write_action`, `enforcement`, `enforcement_by_decision`): `GovernanceRecorder` raises `GovernanceConfigError`, so no protected
+action can run. `python -m app.governance.audit_cli` prints the installed VSL versions and commits.
 
-Installing the adapter changed nothing already pinned (langgraph 1.2.16, pydantic, mcp, openai); `pip check` is clean.
+**Construct changes in Core 0.4.0.** `assurance_basis` on `PreNode`/`Invariant`/`TerminalState` is deprecated, ignored (FutureWarning)
+and removed in Core 1.0; the agent no longer passes it. Constructs make no assurance claim; enforcement is computed from the ledger.
+
+## Ledger-derived enforcement (V2)
+After the recovery side effect has returned or raised, the runner writes one `ACTION` record
+(`VerbaLedger.write_action`, `GovernanceRecorder.action`) linked by `caused_by` to the `recovery_attempt` entry and carrying the
+decision id. `VerbaLedger.enforcement(decision_id)` then reports, from record order alone:
+
+| Result | Meaning |
+|---|---|
+| `BEFORE_ACTION` | the gate decision was recorded before the action: the expected state |
+| `AFTER_ACTION` | the decision was recorded after the action: a violation; `audit_cli` exits 1 |
+| `NOT_OBSERVED` | no action record (denied, blocked, or an old ledger); not a violation |
+
+Denied and blocked paths write no action record. A failed action-record write is never retried and never re-runs the effect:
+a verified effect with a missing record ends as `succeeded_unrecorded`, an uncertain or unverified one keeps its outcome and
+gains the reason `action_record_failed`. Historical ledgers are never rewritten: older entries are read as before.
+All use of Core's private entry-hash helper is isolated in `app/governance/vsl_compat.py` and covered by contract tests.
+
+Evidence: `tests/test_governance_enforcement.py`, `tests/test_governance_vsl_contract.py` (with a 20-entry Core 0.2.0 ledger
+fixture), `tests/test_governance_gate_ordering.py`.
 
 ## Roles
 | Part | Role |
@@ -31,7 +51,7 @@ Installing the adapter changed nothing already pinned (langgraph 1.2.16, pydanti
 | `app/governance/policy.py` | Declares the PreNode, two Invariants and the TerminalState. Imports `vsl_core` only. |
 | `app/governance/gates.py` | Compiles them with `LangGraphAdapter`; one denial key per gate. Imported only by `workflow.py`. |
 | `app/governance/workflow.py` | The governed LangGraph workflow and the `GovernedActionService` entry point. |
-| `app/governance/ledger.py` | Local `JsonlLedgerStore` ledger, suspension state rehydrated from it, and the human re-enablement primitive. |
+| `app/governance/ledger.py` | The ledger store (`LEDGER_BACKEND`: local JSONL, or JSONL plus immudb replication), the standard gate-decision records, suspension state rehydrated from the ledger, and the human re-enablement primitive. |
 | `app/governance/actions.py` | The protected-action boundary: a **no-op stub** (no DB, file or network). |
 | `app/governance/audit_cli.py` | Read-only integrity + semantic audit; non-zero exit on failure. |
 
@@ -52,14 +72,24 @@ Phase 1-5 behaviour are unchanged.
 * **Not governed:** reading/diagnosing (harmless), anything the model says. There is **no real recovery action yet**.
 * **Phase 7 (now implemented, see [phase7-human-approval-recovery.md](phase7-human-approval-recovery.md)):** authenticated approvals, two allowlisted recovery actions on the simulation behind these same gates, and an authenticated `re_enable` service (not reachable from any graph). Still open: an operator UI and a production identity provider.
 
+## Gate-decision records
+Every gate check is written with vsl-core's standard gate-decision record (`VerbaLedger.write_gate_decision`, Core 0.2.0+):
+a `MONITOR` entry carrying `primitive_name` (the gate's declared name), `allowed`, `rules_version` and `drift_detected = not allowed`.
+The PreNode's record also carries `gamma_hat`, `robust_gamma`, `gamma_threshold`, `required_gamma_hat` and `gamma_basis:
+"binary_preconditions"` (see Assurance and Gamma). Each record links by `caused_by` to the one before, so an approved decision reads
+`no_execution_while_suspended -> action_within_allowlist -> verified_report_and_approval -> authorised -> executed`, with every gate
+recorded **before** the authorisation and the action (F1). A denied gate is drift, so each denial below starts with its gate's record.
+
 ## Meanings
 * **PreNode denial (soft).** A failed precondition (report not `issue_identified`, evidence not cited or unknown, approval
-  missing/mismatched) routes to human review. Nothing runs. Ledger: `MONITOR(drift=True) -> PRE_NODE -> VERIFICATION(SUFFICIENT)`.
+  missing/mismatched) routes to human review. Nothing runs. Ledger: the two passed invariant records, then
+  `MONITOR(PreNode, allowed=False) -> PRE_NODE -> VERIFICATION(SUFFICIENT)`.
   SUFFICIENT because governance *worked*. Does not suspend automation and does not fail the audit.
 * **Invariant violation (hard).** An action outside the allowlist enters terminal state `automation_suspended`.
-  Ledger: `MONITOR -> VERIFICATION(INSUFFICIENT) -> TERMINAL`, linked by `caused_by`.
-* **Terminal suspension.** Every later proposal is refused (`refused_suspended`, one `MONITOR` each, no extra TERMINAL), whatever
-  it claims. Nothing clears it automatically: no timeout, no retry, no model request.
+  Ledger: `MONITOR(allowlist, allowed=False) -> PRE_NODE(suspended) -> VERIFICATION(INSUFFICIENT) -> TERMINAL`, linked by `caused_by`.
+* **Terminal suspension.** Every later proposal is refused (`refused_suspended`: `MONITOR(suspension, allowed=False) -> PRE_NODE ->
+  VERIFICATION(SUFFICIENT)` each, no extra TERMINAL), whatever it claims. Nothing clears it automatically: no timeout, no retry,
+  no model request.
 * **Human re-enablement.** `GovernanceRecorder.re_enable(...)` uses VSL's `request_re_enablement` and writes
   `SPECIFICATION_UPDATE` (caused_by the INSUFFICIENT verification), `HUMAN_AUTHORISED_TRANSITION` (caused_by the TERMINAL) and
   `RE_ENABLEMENT`. It needs a `GovernanceAuthority`, a named approver and non-empty `Evidence`. It is **not** reachable from the graph
@@ -80,7 +110,10 @@ None exists yet, and fabricating them would claim an approval that did not happe
 Phase 7's approval workflow is the place for it. `Fallback` is left at its default; the adapter does not consume it.
 
 ## Ledger
-`data/governance_ledger.jsonl` (git-ignored; never commit it). One JSON object per line, hash-chained, `fsync` on. Untrusted text
+`data/governance_ledger.jsonl` (git-ignored; never commit it). One JSON object per line, hash-chained, `fsync` on.
+`LEDGER_BACKEND=immudb` keeps the same file and also replicates every entry to immudb with verified writes
+(vsl-core's `ImmuDBLedgerStore`; `pip install "immudb-py>=1.5,<2"` and set `IMMUDB_USERNAME`/`IMMUDB_PASSWORD`, plus the
+optional `IMMUDB_HOST`, `IMMUDB_PORT`, `IMMUDB_DATABASE`, `IMMUDB_NAMESPACE`). The Explorer and the audit CLI read the local file in both cases. Untrusted text
 (the action string) is length-bounded before recording; no secrets or incident text are stored. The five audit checks:
 `no_monitoring_gaps` (only when `--max-monitor-gap-seconds` is given), `drift_flagged_monitor_has_pre_node`, `pre_node_has_verification`,
 `insufficient_verification_has_specification_update`, `terminal_has_human_authorised_transition`. Every causal link uses `caused_by`.
@@ -107,8 +140,10 @@ executing, errors treated as success) were each caught by the suite.
   `verify_integrity()` cannot detect truncation or replacement by an older consistent chain. `current_checkpoint()` (printed by the CLI) is for an outside anchor.
 * `ApprovalContext` is only as trustworthy as its issuer. Phase 7 issues it solely from a sealed, authenticated, single-use approval; the Phase 6 gate itself still takes it as given. With no approval, every action is routed to human review. The audit CLI also reports a separate Phase 7 check (`recovery_attempt_has_result`); the five VSL checks are unchanged.
 * One decision at a time per service (an `asyncio.Lock`); a local single-host JSONL file; no durability or multi-writer production claim.
-* `Fallback` fields are declarative only; the adapter does not retry. LOW assurance is the honest ceiling.
-* Core tracks `main` unless you pin it.
+* `Fallback` fields are declarative only; vsl-langgraph 0.2.0 warns on a non-default `Fallback` and never retries. This app declares none. A hash chain is tamper-evident, not immutable.
+* Core is pinned to 0.4.0; a Core without the 0.4.0 ledger features is refused at start-up. immudb replication is NOT VERIFIED here (no server was available).
+* The PreNode's Gamma is a binary encoding, marked `gamma_basis: "binary_preconditions"` on its record. Anything that sums or
+  compares Gamma across gates must not treat it as a measured value.
 
 ## Windows checklist (you run these)
 1. `.venv\Scripts\activate` then `pip install -r requirements.txt` (needs git on PATH to fetch the adapter).

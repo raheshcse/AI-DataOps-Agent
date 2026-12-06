@@ -7,7 +7,7 @@ Last updated: 2026-11-02. Nothing below has been run unless it says "result". Th
 - Command (run on your Windows machine, repo root, venv active): `python -m scripts.check_database_identity`
 - It runs only `SELECT DB_NAME()` and `SELECT @@SERVERNAME` through the application's `make_engine`; it prints no connection string
   or credential and changes nothing. Exit 0 match, 1 mismatch or no identity, 2 configuration or connection failure.
-- **Result so far (exit 2):** configured `server=localhost\SQLEXPRESS03  database=dataops_sim  auth=windows`; then
+- **Result so far (exit 2):** configured `server=localhost\YOUR_INSTANCE  database=dataops_sim  auth=windows`; then
   "The SQL Server Python driver (pyodbc / ODBC runtime) is not available." My workspace is Linux, has no ODBC driver and cannot reach
   your Windows-authenticated SQL Server, so the database was never contacted. This is not a pass and not a database finding.
 - Note: the application's configured database is `dataops_sim` (the simulator), not `dataops_demo_test`. Expect OK for
@@ -41,7 +41,7 @@ Proposed isolation procedure (nothing created yet):
 2. Check what the suite will connect to before anything is wiped (read-only):
    `$env:DB_NAME="dataops_integ_scratch_test"; python -m scripts.check_database_identity`
 3. Run in PowerShell, one file first:
-   `$env:RUN_SQLSERVER_TESTS="1"; $env:DB_SERVER="localhost\SQLEXPRESS03"; $env:TEST_DB_NAME="dataops_integ_scratch_test"; $env:SQLSERVER_TESTS_CONFIRM_WIPE="dataops_integ_scratch_test"; python -m pytest tests/integration/test_recovery_sqlserver.py -q`
+   `$env:RUN_SQLSERVER_TESTS="1"; $env:DB_SERVER="localhost\YOUR_INSTANCE"; $env:TEST_DB_NAME="dataops_integ_scratch_test"; $env:SQLSERVER_TESTS_CONFIRM_WIPE="dataops_integ_scratch_test"; python -m pytest tests/integration/test_recovery_sqlserver.py -q`
 4. Afterwards confirm `dataops_sim` and `dataops_demo_test` are untouched (compare row counts you note beforehand).
 
 Backup or copy: I do not know whether a backup exists. Approval needed: "create `<name>` and run the SQL Server integration suite
