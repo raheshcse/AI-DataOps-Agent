@@ -139,7 +139,7 @@ Nothing in the image or CI holds credentials.
 ## Windows PowerShell
 
 ```powershell
-cd "C:\Rahesh\AI Agents\AI DataOps Agent"
+cd "<project root>"
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q                                              # expect: 1015 passed, 44 skipped (the 44 are SQL Server tests)
 python -m pytest tests/test_phase9_e2e.py tests/test_phase9_deployment.py -q   # expect: 32 passed

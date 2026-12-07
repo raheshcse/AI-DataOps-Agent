@@ -27,7 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from vsl_core.ledger import GENESIS_HASH, LedgerEntry, VerbaLedger, _compute_entry_hash
+from vsl_core.ledger import LedgerEntry, VerbaLedger
+
+from app.governance.vsl_compat import GENESIS_HASH, enforcement_by_decision, compute_entry_hash as _compute_entry_hash
 
 DEFAULT_MAX_SCAN_LINES = 200_000
 DEFAULT_MAX_SCAN_BYTES = 128 * 1024 * 1024
@@ -348,7 +350,7 @@ def summarise(rec: Record) -> dict[str, Any]:
         "entry_id": e.entry_id, "sequence": e.sequence, "line": rec.line, "timestamp": e.timestamp, "time": iso(e.timestamp),
         "entry_type": e.entry_type.value, "decision_id": e.decision_id, "caused_by": e.caused_by,
         "outcome": _str(p.get("outcome")), "incident_id": _str(_first(p.get("incident"), p.get("incident_id"))),
-        "request_id": _str(request_id), "action": _str(p.get("action")), "rule_id": _str(p.get("invariant")),
+        "request_id": _str(request_id), "action": _str(p.get("action")), "rule_id": _str(_first(p.get("invariant"), p.get("primitive_name"))),
         "result": _str(p.get("result")), "terminal_state": _str(p.get("terminal_state")),
     }
 
@@ -444,13 +446,18 @@ def summary(snap: Snapshot) -> dict[str, Any]:
     decisions["human_review"] += by_type.get("HUMAN_AUTHORISED_TRANSITION", 0)
     classified = set().union(*DECISION_CLASSES.values())
     decisions["other_outcomes"] = sum(n for o, n in outcomes.items() if o not in classified)
+    verdicts = enforcement_by_decision(r.entry for r in snap.records)  # vsl-core's own judgement from record order
+    enforcement = {"by_verdict": {v: sum(1 for x in verdicts.values() if x == v) for v in ("BEFORE_ACTION", "AFTER_ACTION", "NOT_OBSERVED")},
+                   "after_action_decisions": sorted(d for d, x in verdicts.items() if x == "AFTER_ACTION")[:50],
+                   "note": "NOT_OBSERVED means the ledger cannot tell (no action record, for example a record written before action "
+                           "records existed); it is neither a pass nor a violation. Judged from record order only, not from time."}
     return {"total_records": len(snap.records), "by_entry_type": by_type, "by_outcome": outcomes, "by_action": actions,
             "by_rule_id": rules, "first_time": iso(min(times)) if times else None, "last_time": iso(max(times)) if times else None,
             "by_day": dict(sorted(by_day.items())), "decisions": decisions,
             "decision_classes": {k: sorted(v) for k, v in DECISION_CLASSES.items()},
             "recovery_related": recovery_related, "by_incident": dict(sorted(by_incident.items())),
             "latest_event": ({k: latest[k] for k in ("sequence", "time", "entry_type", "outcome", "incident_id", "action")} if latest else None),
-            "origin": "real_recorded_events", "synthetic_events": 0}
+            "enforcement": enforcement, "origin": "real_recorded_events", "synthetic_events": 0}
 
 
 # ----------------------------------------------------------------------------------------------- causal trace

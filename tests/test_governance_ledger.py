@@ -134,7 +134,7 @@ def test_cli_json_output_and_module_entry(tmp_path):
                          capture_output=True, text=True, cwd=str(__import__("pathlib").Path(__file__).resolve().parents[1]))
     assert out.returncode == 0, out.stderr
     data = json.loads(out.stdout)
-    assert data["integrity"] is True and data["entries"] == 3 and data["checks_failed"] == []
+    assert data["integrity"] is True and data["entries"] == 5 and data["checks_failed"] == []
 
 
 def test_the_ledger_does_not_store_secrets_or_raw_incident_text(tmp_path):

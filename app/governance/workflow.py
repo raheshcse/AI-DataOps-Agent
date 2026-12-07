@@ -36,11 +36,13 @@ from app.governance.gates import (
 )
 from app.governance.ledger import GovernanceLedgerError, GovernanceRecorder, new_decision_id
 from app.governance.policy import (
+    GAMMA_BASIS,
     ApprovalContext,
     GateInput,
     Policy,
     build_policy,
     failed_preconditions,
+    preconditions_estimate,
 )
 
 OUTCOMES = ("executed", "denied_human_review", "terminal_suspended", "refused_suspended", "governance_error",
@@ -65,6 +67,7 @@ class GovState(TypedDict, total=False):
     reasons: list[str]
     entry_ids: Annotated[list[str], operator.add]
     cause_entry_id: str | None
+    gate_entry_id: str | None  # the latest gate-decision record, so the next record links to it
     execution_status: str
 
 
@@ -121,49 +124,73 @@ class GovernedActionService:
             # The caller's own `suspended` claim is ignored: the ledger decides.
             return {"candidate": replace(state["proposal"], suspended=suspended), "open_terminal_id": terminal_id}
 
-        def passthrough(_state: GovState) -> dict[str, Any]:
-            return {}
+        # Every gate check is written in vsl-core's standard gate-decision shape. A passed gate's record links to the
+        # previous one, so a decision's chain reads: suspension -> allowlist -> PreNode -> authorisation -> action.
+        def record_invariant_passed(name: str):
+            def node(state: GovState) -> dict[str, Any]:
+                entry = rec.gate_decision(primitive_name=name, decision_id=state["decision_id"], allowed=True,
+                                          caused_by=state.get("gate_entry_id") or state.get("cause_entry_id"),
+                                          action=_safe(candidate_of(state).action))
+                return {"gate_entry_id": entry.entry_id, "entry_ids": [entry.entry_id]}
+            return node
+
+        def prenode_decision(state: GovState, **payload: Any):
+            cand = candidate_of(state)
+            return rec.gate_decision(primitive_name=self.policy.pre_node.name, decision_id=state["decision_id"],
+                                     estimate=preconditions_estimate(cand),
+                                     gamma_threshold=self.policy.pre_node.gamma_threshold, gamma_basis=GAMMA_BASIS,
+                                     caused_by=state.get("gate_entry_id"), action=_safe(cand.action), **payload)
 
         def record_approval(state: GovState) -> dict[str, Any]:
             cand = candidate_of(state)
-            entry = rec.monitor(decision_id=state["decision_id"], drift=False, caused_by=state.get("cause_entry_id"),
+            gate = prenode_decision(state)
+            entry = rec.monitor(decision_id=state["decision_id"], drift=False, caused_by=gate.entry_id,
                                 outcome="authorised", action=_safe(cand.action),
                                 approved_by=_safe(cand.approval.approved_by if cand.approval else ""))
-            return {"authorisation_entry_id": entry.entry_id, "entry_ids": [entry.entry_id]}
+            return {"authorisation_entry_id": entry.entry_id, "entry_ids": [gate.entry_id, entry.entry_id]}
 
-        guard_suspension = gated_node(self.gates.suspension, passthrough, candidate_input_fn=candidate_of,
-                                      denial_key=DENIAL_SUSPENDED)
-        guard_allowlist = gated_node(self.gates.allowlist, passthrough, candidate_input_fn=candidate_of,
-                                     denial_key=DENIAL_ALLOWLIST)
+        guard_suspension = gated_node(self.gates.suspension, record_invariant_passed(self.policy.suspension_invariant.name),
+                                      candidate_input_fn=candidate_of, denial_key=DENIAL_SUSPENDED)
+        guard_allowlist = gated_node(self.gates.allowlist, record_invariant_passed(self.policy.allowlist_invariant.name),
+                                     candidate_input_fn=candidate_of, denial_key=DENIAL_ALLOWLIST)
         guard_prenode = gated_node(self.gates.prenode, record_approval, candidate_input_fn=candidate_of,
                                    denial_key=DENIAL_PRENODE)
 
         async def record_refusal(state: GovState) -> dict[str, Any]:
+            # A denied gate is drift for audit(), so the refusal is recorded as the block (PRE_NODE) and that it held.
             cand = candidate_of(state)
-            entry = rec.monitor(decision_id=state["decision_id"], drift=False, caused_by=state.get("open_terminal_id"),
-                                outcome="refused_suspended", action=_safe(cand.action))
-            return {"outcome": "refused_suspended", "reasons": ["automation_suspended"], "entry_ids": [entry.entry_id]}
+            gate = rec.gate_decision(primitive_name=self.policy.suspension_invariant.name, decision_id=state["decision_id"],
+                                     allowed=False, caused_by=state.get("open_terminal_id"), outcome="refused_suspended",
+                                     action=_safe(cand.action))
+            block = rec.entry(LedgerEntryType.PRE_NODE, decision_id=state["decision_id"], caused_by=gate.entry_id,
+                              intervention="refused_suspended", invariant=self.policy.suspension_invariant.name)
+            held = rec.verification(decision_id=state["decision_id"], result=VerificationResult.SUFFICIENT,
+                                    caused_by=block.entry_id, verified="nothing was executed")
+            return {"outcome": "refused_suspended", "reasons": ["automation_suspended"],
+                    "entry_ids": [gate.entry_id, block.entry_id, held.entry_id]}
 
         async def record_terminal(state: GovState) -> dict[str, Any]:
             cand = candidate_of(state)
             violation = state[DENIAL_ALLOWLIST]
             name = violation.invariant_name if isinstance(violation, InvariantViolation) else "unknown_invariant"
             rec.mark_suspended_locally()  # suspend first, so a failed write below still blocks further actions
-            monitor = rec.monitor(decision_id=state["decision_id"], drift=False, outcome="invariant_violated",
-                                  invariant=name, action=_safe(cand.action))
+            gate = rec.gate_decision(primitive_name=self.policy.allowlist_invariant.name, decision_id=state["decision_id"],
+                                     allowed=False, caused_by=state.get("gate_entry_id"), outcome="invariant_violated",
+                                     invariant=name, action=_safe(cand.action))
+            block = rec.entry(LedgerEntryType.PRE_NODE, decision_id=state["decision_id"], caused_by=gate.entry_id,
+                              intervention="suspended", invariant=name)
             verification = rec.verification(decision_id=state["decision_id"], result=VerificationResult.INSUFFICIENT,
-                                            caused_by=monitor.entry_id, invariant=name)
+                                            caused_by=block.entry_id, invariant=name)
             terminal = rec.entry(LedgerEntryType.TERMINAL, decision_id=state["decision_id"],
                                  caused_by=verification.entry_id, terminal_state=self.policy.terminal.name,
                                  invariant=name)
             return {"outcome": "terminal_suspended", "reasons": [name],
-                    "entry_ids": [monitor.entry_id, verification.entry_id, terminal.entry_id]}
+                    "entry_ids": [gate.entry_id, block.entry_id, verification.entry_id, terminal.entry_id]}
 
         async def route_to_human_review(state: GovState) -> dict[str, Any]:
             cand = candidate_of(state)
             failed = list(failed_preconditions(cand))
-            monitor = rec.monitor(decision_id=state["decision_id"], drift=True, outcome="preconditions_failed",
-                                  action=_safe(cand.action), failed=failed)
+            monitor = prenode_decision(state, outcome="preconditions_failed", failed=failed)
             pre_node = rec.entry(LedgerEntryType.PRE_NODE, decision_id=state["decision_id"], caused_by=monitor.entry_id,
                                  pre_node=self.policy.pre_node.name, failed=failed)
             verification = rec.verification(decision_id=state["decision_id"], result=VerificationResult.SUFFICIENT,

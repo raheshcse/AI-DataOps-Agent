@@ -93,9 +93,9 @@ Any MCP client that can launch a stdio server works. For example, Claude Desktop
 {
   "mcpServers": {
     "dataops-diagnostics": {
-      "command": "C:\\Rahesh\\AI Agents\\AI DataOps Agent\\.venv\\Scripts\\python.exe",
+      "command": "C:\\path\\to\\project\\.venv\\Scripts\\python.exe",
       "args": ["-m", "app.mcp_server"],
-      "env": { "PYTHONPATH": "C:\\Rahesh\\AI Agents\\AI DataOps Agent" }
+      "env": { "PYTHONPATH": "C:\\path\\to\\project" }
     }
   }
 }
@@ -110,7 +110,7 @@ This configuration has not been tested here; `scripts.mcp_check` is the supporte
 ```powershell
 pytest tests/test_mcp_server.py -v         # unit tests: in-process SDK client + a stdio subprocess; no database
 pytest                                     # everything; SQL Server integration tests skip
-$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\SQLEXPRESS03"
+$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\YOUR_INSTANCE"
 pytest tests/integration/test_mcp_sqlserver.py -v -rs      # dataops_sim_test only
 Remove-Item Env:RUN_SQLSERVER_TESTS, Env:DB_SERVER
 ```

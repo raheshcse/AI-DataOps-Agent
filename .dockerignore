@@ -32,7 +32,6 @@ logs
 tests
 docs
 phase2-evidence-backup
-phase3-diagnostics-review.txt
 *.md
 Dockerfile
 docker-compose*.yml

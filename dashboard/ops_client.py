@@ -12,7 +12,7 @@ import httpx
 from dashboard.http_core import HttpCore, Result, seg
 
 READ_PREFIXES = ("/health", "/ready", "/incidents", "/investigations", "/recoveries", "/approvals", "/simulator", "/demo",
-                 "/reviews", "/dashboard")
+                 "/reviews", "/dashboard", "/databases")
 
 
 class OpsClient:
@@ -124,6 +124,16 @@ class OpsClient:
         No body is sent, so the action is derived by the server's code from the evidence. It only creates a pending
         approval request: nothing is executed until an authorised approver decides in Human Review."""
         return self._core.request("POST", f"/incidents/{seg(incident_id)}/recoveries", token=token)
+
+    # ---- multi-database explorer (read-only; each source is separate)
+    def databases(self) -> Result:
+        return self._core.get("/databases")
+
+    def database_tables(self, key: str) -> Result:
+        return self._core.get(f"/databases/{seg(key)}/tables")
+
+    def database_rows(self, key: str, schema: str, table: str, *, page: int = 1, page_size: int = 25) -> Result:
+        return self._core.get(f"/databases/{seg(key)}/tables/{seg(schema)}/{seg(table)}", page=page, page_size=page_size)
 
 
 def from_environment(http: httpx.Client | None = None) -> OpsClient:

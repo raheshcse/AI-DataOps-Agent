@@ -38,6 +38,8 @@ from app.services.investigations import InvestigationService
 from app.services.recoveries import RecoveryService
 from app.services.throttle import AuthThrottle
 from app.services.tickets import TicketService
+from app.persistence.idempotency import IdempotencyStore
+from app.persistence.operations import OperationRecordStore
 
 logger = logging.getLogger("app.services")
 
@@ -58,6 +60,8 @@ class Services:
     recovery_database: str | None = None     # name (never credentials) of the simulator database recovery was asked to use
     ticket_status: str = "not_configured"    # not_configured | configured | misconfigured
     throttle: AuthThrottle = field(default_factory=AuthThrottle)
+    operations: OperationRecordStore | None = None   # Phase 7: operation records (same database as ``store``)
+    idempotency: IdempotencyStore | None = None      # Phase 7: stored responses for Idempotency-Key (migration 4)
     notes: dict[str, str] = field(default_factory=dict)
 
 
@@ -107,11 +111,12 @@ def build_services(environ: Mapping[str, str] | None = None, settings: Settings 
     tickets = TicketService(store, adapter)
 
     services = Services(store=store, authenticator=authenticator, investigations=investigations, tickets=tickets,
-                        app_env=settings.app_env, auth_status=auth_status, ticket_status=ticket_status, notes=notes)
+                        app_env=settings.app_env, auth_status=auth_status, ticket_status=ticket_status, notes=notes,
+                        operations=OperationRecordStore(database), idempotency=IdempotencyStore(database))
 
     # --- governance + approval + recovery (each step may disable recovery, with a reason)
     try:
-        recorder = GovernanceRecorder(open_ledger(env.get("GOVERNANCE_LEDGER_PATH") or None))
+        recorder = GovernanceRecorder(open_ledger(env.get("GOVERNANCE_LEDGER_PATH") or None, env=env))
         signer = ApprovalSigner.from_environ(env)
         risk_policy = RiskPolicy(enabled=settings.recovery_auto_authorize_low_risk)
         approvals = ApprovalService(SqliteApprovalStore(env.get("APPROVAL_STORE_PATH") or None), signer, authenticator, recorder,

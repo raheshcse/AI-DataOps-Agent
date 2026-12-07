@@ -86,7 +86,7 @@ Notes on judgement calls (so you can disagree with them):
 * **Read-only** is enforced in the application (`ReadOnlyRepo`) and checked by tests, not by the database
   login (see Limitations).
 
-## Run them (PowerShell, project root `C:\Rahesh\AI Agents\AI DataOps Agent`, `.venv` active)
+## Run them (PowerShell, project root `<project root>`, `.venv` active)
 
 ```powershell
 python -m scripts.diagnose all --brief                 # one line per tool
@@ -117,7 +117,7 @@ batch is pending: 30 feed events, no ingestion run yet). `freshness` shows `age_
 pytest tests/test_diagnostics_core.py tests/test_diagnostics_tools.py -v   # unit tests, no database
 pytest                                                                     # everything; integration tests skip
 
-$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\SQLEXPRESS03"
+$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\YOUR_INSTANCE"
 pytest tests/integration/test_diagnostics_sqlserver.py -v -rs              # SQL Server, dataops_sim_test only
 pytest tests/integration -v -rs                                            # Phase 2 + Phase 3 integration
 Remove-Item Env:RUN_SQLSERVER_TESTS, Env:DB_SERVER
@@ -217,7 +217,7 @@ fingerprint of your real database has to come from you (see below).
 python -m scripts.show counts            # fingerprint BEFORE
 python -m scripts.scenario list
 pytest -rs                               # expect 300 passed; skips listed with reasons
-$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\SQLEXPRESS03"
+$env:RUN_SQLSERVER_TESTS = "1"; $env:DB_SERVER = "localhost\YOUR_INSTANCE"
 pytest tests/integration -v -rs          # dataops_sim_test only
 Remove-Item Env:RUN_SQLSERVER_TESTS, Env:DB_SERVER
 python -m scripts.diagnose all --brief   # read-only; also works as --brief all

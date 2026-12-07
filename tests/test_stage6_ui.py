@@ -42,7 +42,7 @@ def test_navigation_offers_every_destination_in_group_order(ui):
     at.run()
     radio = at.sidebar.radio(key="page")
     assert radio.options == ["Overview", "Pipelines", "Data Quality", "Incidents", "AI Investigations", "Run History",
-                             "Human Review", "Recovery & approvals", "Tickets", "Settings"]
+                             "Human Review", "Recovery & approvals", "Tickets", "Database Explorer", "Settings"]  # V2: the multi-database explorer was added before Settings
     assert radio.value == "Overview"
     go(at, "Investigations")  # option VALUES stay stable: deep links and existing tests rely on them
     assert not at.exception and at.sidebar.radio(key="page").value == "Investigations"

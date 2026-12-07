@@ -2,8 +2,13 @@
 
     python -m app.governance.audit_cli [--ledger PATH] [--max-monitor-gap-seconds N] [--json]
 
-Exit codes: 0 = integrity and all five checks pass; 1 = integrity or any semantic check failed;
-2 = the ledger file is missing or the arguments are invalid. Read-only: it never writes to the ledger.
+Exit codes: 0 = integrity and all five checks pass; 1 = integrity or any semantic check failed, or a decision's action was
+recorded without an allowing gate decision before it (``AFTER_ACTION``); 2 = the ledger file is missing or the arguments are
+invalid. Read-only: it never writes to the ledger.
+
+Enforcement evidence (vsl-core 0.4.0): for each decision the report shows ``BEFORE_ACTION`` (every recorded action followed an
+allowing gate decision), ``AFTER_ACTION`` (an action with no allowing gate decision before it: a failure) or ``NOT_OBSERVED``
+(the ledger cannot tell, for example a ledger written before action records existed: not a failure and not a pass).
 
 An open TERMINAL (an invariant violation not yet cleared by a human-authorised transition) is reported as a
 failed check on purpose. Ordinary PreNode denials do not fail the audit.
@@ -23,6 +28,7 @@ from typing import Any
 from vsl_core.ledger import JsonlLedgerStore, VerbaLedger
 
 from app.governance.ledger import DEFAULT_LEDGER_PATH
+from app.governance.vsl_compat import enforcement_by_decision, installed_versions
 
 
 def installed_vsl_commits() -> dict[str, str]:
@@ -52,7 +58,7 @@ def recovery_attempts_without_result(entries: Iterable) -> list[str]:
 
 
 def run_audit(path: Path, max_gap: float | None) -> tuple[int, dict[str, Any]]:
-    report: dict[str, Any] = {"ledger": str(path), "vsl": installed_vsl_commits()}
+    report: dict[str, Any] = {"ledger": str(path), "vsl": installed_vsl_commits(), "vsl_versions": installed_versions()}
     if not path.is_file():
         report["error"] = "ledger file not found"
         return 2, report
@@ -68,10 +74,14 @@ def run_audit(path: Path, max_gap: float | None) -> tuple[int, dict[str, Any]]:
     report["checkpoint"] = {"sequence": checkpoint.sequence, "entry_hash": checkpoint.entry_hash} if checkpoint else None
     audit = ledger.audit(max_monitor_gap_seconds=max_gap)
     unresolved = recovery_attempts_without_result(entries)
+    verdicts = enforcement_by_decision(entries)
+    counts = {name: sum(1 for v in verdicts.values() if v == name) for name in ("BEFORE_ACTION", "AFTER_ACTION", "NOT_OBSERVED")}
+    after_action = sorted(d for d, v in verdicts.items() if v == "AFTER_ACTION")
     report.update(checks_passed=list(audit.checks_passed), checks_failed=list(audit.checks_failed),
                   violations=audit.violations,
-                  phase7={"check": PHASE7_CHECK, "passed": not unresolved, "violations": unresolved})
-    return (0 if integrity and audit.all_passed and not unresolved else 1), report
+                  phase7={"check": PHASE7_CHECK, "passed": not unresolved, "violations": unresolved},
+                  enforcement={"counts": counts, "after_action": after_action, "passed": not after_action})
+    return (0 if integrity and audit.all_passed and not unresolved and not after_action else 1), report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,7 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
         return code
     print(f"Ledger: {report['ledger']}")
-    print("VSL commits: " + ", ".join(f"{k}={v[:10]}" for k, v in report["vsl"].items()))
+    print("VSL versions: " + ", ".join(f"{k}={v}" for k, v in report["vsl_versions"].items())
+          + "   (git commits, when installed from git: " + ", ".join(f"{k}={v[:10]}" for k, v in report["vsl"].items()) + ")")
     if "error" in report:
         print(f"ERROR: {report.get('error')}")
         print("Result: FAIL" if code == 1 else "Result: NOT AUDITED")
@@ -104,6 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     p7 = report["phase7"]
     print(f"  {'PASS' if p7['passed'] else 'FAIL'}  {p7['check']} (Phase 7 extension)"
           + ("" if p7["passed"] else ": " + ", ".join(p7["violations"])))
+    enf = report["enforcement"]
+    print(f"  {'PASS' if enf['passed'] else 'FAIL'}  enforcement (vsl-core 0.4.0): " + ", ".join(f"{k}={v}" for k, v in enf["counts"].items())
+          + ("" if enf["passed"] else " ; action without an allowing gate before it: " + ", ".join(enf["after_action"])))
     print("Note: integrity cannot detect truncation. Max-gap check " + ("ran." if args.max_monitor_gap_seconds is not None else "skipped."))
     print("Result: " + ("PASS" if code == 0 else "FAIL"))
     return code

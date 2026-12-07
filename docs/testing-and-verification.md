@@ -64,7 +64,7 @@ real recovery.
 1. **SQL Server integration suite** (destructive: wipes and reseeds its target). Create an empty disposable database yourself, for
    example `dataops_integ_scratch_test`, confirm it with `python -m scripts.check_database_identity`, then:
    ```powershell
-   $env:RUN_SQLSERVER_TESTS="1"; $env:DB_SERVER="localhost\SQLEXPRESS03"; $env:TEST_DB_NAME="dataops_integ_scratch_test"
+   $env:RUN_SQLSERVER_TESTS="1"; $env:DB_SERVER="localhost\YOUR_INSTANCE"; $env:TEST_DB_NAME="dataops_integ_scratch_test"
    $env:SQLSERVER_TESTS_CONFIRM_WIPE="dataops_integ_scratch_test"
    python -m pytest tests/integration/test_recovery_sqlserver.py -q
    ```

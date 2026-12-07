@@ -68,7 +68,7 @@ All events are real; the explorer has no way to create or display synthetic ledg
 **Recommended: one launcher** (it builds the correct environment for each process, which was the recurring failure):
 
 ```powershell
-cd "C:\Rahesh\AI Agents\AI DataOps Agent"
+cd "<project root>"
 .\.venv\Scripts\python.exe -m scripts.dev_stack --show-approver-token
 ```
 

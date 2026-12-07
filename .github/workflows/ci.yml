@@ -1,5 +1,5 @@
 # CI for the AI DataOps Agent (Phase 9). Needs NO secrets, makes NO paid LLM calls and contacts NO external service
-# other than package registries and GitHub itself (to install the pinned VSL adapter). Nothing is published or deployed.
+# other than package registries (both VSL packages are exact-pinned PyPI releases). Nothing is published or deployed.
 name: CI
 
 on:
@@ -65,6 +65,12 @@ jobs:
         run: >
           python -c "from vsl_core.conformance.suite import run_conformance_suite; from vsl_langgraph import LangGraphAdapter;
           r = run_conformance_suite(LangGraphAdapter()); print(r or 'CONFORMANT'); raise SystemExit(1 if r else 0)"
+      - name: VSL pinned versions and Core 0.4.0 features (gate decisions, action records, ledger-derived enforcement)
+        run: >
+          python -c "from importlib.metadata import version; from vsl_core.ledger import ASSURANCE_RULES_VERSION, VerbaLedger;
+          assert version('super-semantics-vsl')=='0.4.0' and version('vsl-langgraph')=='0.2.0';
+          [getattr(VerbaLedger, n) for n in ('write_gate_decision','write_action','enforcement','enforcement_by_decision')];
+          print('rules', ASSURANCE_RULES_VERSION)"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

@@ -157,7 +157,7 @@ Counts for the current tree are in [Verification status](#verification-status). 
 
 ```powershell
 pytest                                                                  # everything that needs no database
-$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\SQLEXPRESS03'
+$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\YOUR_INSTANCE'
 pytest tests/integration/test_agent_sqlserver.py -v -rs                 # SQL Server, test database only
 ```
 
@@ -215,7 +215,7 @@ Run from the project root with the venv active. Nothing below resets or seeds a 
 4. `python -m scripts.investigate --check-config` - without a key it says `placeholder` or `missing` and exits 2; that is correct.
 5. `python -m scripts.investigate "Orders look wrong" --offline` - needs your `dataops_sim` database and the MCP server; healthy baseline gives exit 0 and a `warnings_only` report with an undetermined cause.
 6. SQL Server integration (isolated database only):
-   `$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\SQLEXPRESS03'; pytest -m integration -v -rs` - expect 40 passed, 0 skipped. Then `Remove-Item Env:RUN_SQLSERVER_TESTS`.
+   `$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\YOUR_INSTANCE'; pytest -m integration -v -rs` - expect 40 passed, 0 skipped. Then `Remove-Item Env:RUN_SQLSERVER_TESTS`.
 7. Add the key (section above) and re-run step 4: it must say `configured`. Confirm `git status` does not list `.env`.
 8. **Billable:** `python -m scripts.openai_smoke --yes-call-openai`.
 9. **Billable, optional:** `python -m scripts.investigate "Orders look wrong"` and compare with the offline report.

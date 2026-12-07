@@ -1,7 +1,7 @@
 """Local VSL ledger recording, suspension state and the human re-enablement primitive.
 
-The ledger is a hash-chained JSONL file (``vsl_core.ledger.JsonlLedgerStore``) under ``data/`` (git-ignored).
-Every causal link uses ``caused_by``. Any failure to read, verify or write the ledger raises
+By default the ledger is a hash-chained JSONL file (``vsl_core.ledger.JsonlLedgerStore``) under ``data/``
+(git-ignored); ``LEDGER_BACKEND=immudb`` adds verified replication to immudb (see ``open_ledger``). Every causal link uses ``caused_by``. Any failure to read, verify or write the ledger raises
 ``GovernanceLedgerError``; the workflow treats that as "no protected action".
 
 Known limits (also in docs/vsl-governance.md): ``verify_integrity()`` cannot detect truncation or replacement
@@ -11,9 +11,10 @@ loses it; the file is single-host with no durability claim beyond ``fsync``.
 
 from __future__ import annotations
 
+import os
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from vsl_core.exceptions import AutomationDeniedException
 from vsl_core.governance import GovernanceAuthority, request_re_enablement
@@ -25,6 +26,8 @@ from vsl_core.ledger import (
     VerbaLedger,
     VerificationResult,
 )
+
+from app.governance.vsl_compat import REQUIRED_CORE, core_missing_features
 
 DEFAULT_LEDGER_PATH = Path(__file__).resolve().parents[2] / "data" / "governance_ledger.jsonl"
 IDENTITY_KEY = "dataops-agent-governance"
@@ -38,13 +41,38 @@ class GovernanceLedgerError(Exception):
     """The ledger could not be read, verified or written; no protected action may run."""
 
 
-def open_ledger(path: Path | str | None = None, *, fsync: bool = True) -> VerbaLedger:
+LEDGER_BACKENDS = ("jsonl", "immudb")
+
+
+def ledger_backend(env: Mapping[str, str] | None = None) -> str:
+    """``LEDGER_BACKEND``: ``jsonl`` (default) or ``immudb`` (the same JSONL file plus verified replication to immudb)."""
+    value = ((env if env is not None else os.environ).get("LEDGER_BACKEND") or "jsonl").strip().casefold()
+    if value not in LEDGER_BACKENDS:
+        raise GovernanceConfigError(f"LEDGER_BACKEND must be one of {', '.join(LEDGER_BACKENDS)}")
+    return value
+
+
+def open_ledger(path: Path | str | None = None, *, fsync: bool = True,
+                env: Mapping[str, str] | None = None) -> VerbaLedger:
+    """Open the store ``LEDGER_BACKEND`` selects. The entries are the same in both; immudb only adds a replica."""
+    backend = ledger_backend(env)
     target = Path(path) if path else DEFAULT_LEDGER_PATH
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        if backend == "immudb":
+            from vsl_core import ImmuDBConfig, ImmuDBLedgerStore
+
+            return VerbaLedger(ImmuDBLedgerStore(target, ImmuDBConfig.from_env(), fsync=fsync))
         return VerbaLedger(JsonlLedgerStore(target, fsync=fsync))
     except OSError as exc:
         raise GovernanceConfigError(f"cannot open the governance ledger at {target}: {type(exc).__name__}") from exc
+
+
+def local_ledger_path(ledger: VerbaLedger) -> Path | None:
+    """The local JSONL file behind ``ledger`` (the immudb store keeps one too), or None for a store without one."""
+    store = ledger.store
+    path = getattr(store, "path", None) or getattr(getattr(store, "local", None), "path", None)
+    return Path(path) if path else None
 
 
 def _short(text: str, limit: int = 500) -> str:
@@ -55,6 +83,10 @@ class GovernanceRecorder:
     """Writes the governance trail and answers 'is automation suspended?' from the ledger."""
 
     def __init__(self, ledger: VerbaLedger, *, instance: Instance | None = None) -> None:
+        # Refuse a Core too old for the gate-decision and action records rather than fail on the first gate or after an effect.
+        missing = core_missing_features(ledger)
+        if missing:
+            raise GovernanceConfigError(f"vsl-core {REQUIRED_CORE} or later is required (missing: {', '.join(missing)})")
         self.ledger = ledger
         self.instance = instance or Instance.new()
         self._suspended_locally = False  # set before the TERMINAL write so a failed write still blocks
@@ -110,6 +142,32 @@ class GovernanceRecorder:
     def monitor(self, *, decision_id: str, drift: bool, caused_by: str | None = None, **payload: Any) -> LedgerEntry:
         return self._write("MONITOR", self.ledger.write_monitor, decision_id=decision_id, drift_detected=drift,
                            caused_by=caused_by, extra_payload=payload)
+
+    def gate_decision(self, *, primitive_name: str, decision_id: str, caused_by: str | None = None,
+                      allowed: bool | None = None, estimate: Any = None, gamma_threshold: float | None = None,
+                      **payload: Any) -> LedgerEntry:
+        """One gate's check in vsl-core's standard gate-decision shape (``primitive_name``, ``allowed``,
+        ``rules_version``; for a PreNode also its Gamma and the bar it applied). A denial is drift for audit()."""
+        return self._write("GATE_DECISION", self.ledger.write_gate_decision, primitive_name=primitive_name,
+                           decision_id=decision_id, caused_by=caused_by, allowed=allowed, estimate=estimate,
+                           gamma_threshold=gamma_threshold, extra_payload=payload)
+
+    def action(self, *, action_name: str, decision_id: str, caused_by: str | None = None, **payload: Any) -> LedgerEntry:
+        """Record that a guarded action actually ran (vsl-core ``write_action``). Call it from the code path that performs the
+        effect, after the effect, under the SAME ``decision_id`` as the gate records, so ``enforcement`` can show an allowing
+        gate decision came first. Never call it for an outcome in which nothing was done."""
+        return self._write("ACTION", self.ledger.write_action, action_name=action_name, decision_id=decision_id,
+                           caused_by=caused_by, extra_payload=payload)
+
+    def enforcement(self, decision_id: str) -> str:
+        """``BEFORE_ACTION`` / ``AFTER_ACTION`` / ``NOT_OBSERVED`` for one decision, computed by vsl-core from record order.
+        ``NOT_OBSERVED`` means the ledger cannot tell (for example no action record); it is not a pass and not a violation."""
+        try:
+            return self.ledger.enforcement(decision_id).value
+        except AutomationDeniedException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - an unreadable ledger must fail closed, as a ledger error
+            raise GovernanceLedgerError(f"ledger unreadable: {type(exc).__name__}") from exc
 
     def entry(self, entry_type: LedgerEntryType, *, decision_id: str | None, caused_by: str | None,
               **payload: Any) -> LedgerEntry:

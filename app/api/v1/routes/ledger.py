@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.v1.errors import ApiError
 from app.api.v1.security import Caller, get_services, require
 from app.governance import ledger_view as lv
+from app.governance.ledger import local_ledger_path
 from app.services.container import Services
 
 router = APIRouter(tags=["ledger"], prefix="/ledger")
@@ -33,7 +34,10 @@ def _no_store(response: Response) -> None:
 def _reader(services: Services) -> lv.LedgerReader:
     if services.recorder is None:
         raise ApiError(503, "ledger_unavailable", "The governance ledger is not available in this configuration.")
-    reader = lv.reader_for(services.recorder.ledger.store.path)
+    path = local_ledger_path(services.recorder.ledger)
+    if path is None:
+        raise ApiError(503, "ledger_unavailable", "The Explorer reads a local ledger file; this store has none.")
+    reader = lv.reader_for(path)
     if not reader.available():
         raise ApiError(503, "ledger_unavailable", "The governance ledger has not been created or cannot be read.")
     return reader

@@ -5,6 +5,7 @@
 
 # Python environment and caches
 .venv/
+.venv*/
 venv/
 __pycache__/
 *.py[cod]
@@ -32,6 +33,7 @@ logs/*
 
 # Local VSL governance ledger (never commit ledger data)
 data/
+!tests/data/
 
 # Editors / OS
 .vscode/
@@ -50,3 +52,14 @@ docs/E-Commerce Dataset/
 claude_review_stage2/
 claude_review_stage2.zip
 reports/
+
+# Database files, backups and exports (never commit a database or its data)
+*.bak
+*.bacpac
+*.mdf
+*.ldf
+*.ndf
+*.dacpac
+# Original Olist CSV files are never redistributed (see docs/ecommerce-data.md)
+olist_data/
+olist*.csv

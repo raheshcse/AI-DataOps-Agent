@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -138,8 +139,192 @@ CREATE TABLE ticket_events (
 CREATE INDEX ix_ticket_events_incident ON ticket_events(incident_id, event_id);
 """
 
+# Migration 2 (Phase 7 milestone 7.1): the operation record of Phase 6 document 4. Additive only: no existing table changes.
+# The 27 transitions are literal here on purpose (a released migration never changes); a test proves they equal
+# app.operations.states.TRANSITIONS. Triggers enforce the transition table, creation in PROPOSED, the version counter,
+# immutable identity columns and unchangeable history rows, independently of application code. Row removal is refused
+# by the protective triggers of migration 3.
+_MIGRATION_2 = """
+CREATE TABLE operations (
+    operation_id      TEXT PRIMARY KEY CHECK (length(operation_id) = 35 AND substr(operation_id, 1, 3) = 'op-'),
+    kind              TEXT NOT NULL CHECK (kind IN ('recovery_action','database_update')),
+    action_type       TEXT NOT NULL,
+    state             TEXT NOT NULL CHECK (state IN ('PROPOSED','VALIDATING','AUTHORISED','PENDING_APPROVAL','APPROVED','REJECTED','BLOCKED','EXECUTING','VERIFYING','SUCCEEDED','FAILED','UNCERTAIN','EXPIRED','CANCELLED')),
+    state_reason      TEXT NOT NULL,
+    version           INTEGER NOT NULL DEFAULT 1,
+    proposal_digest   TEXT NOT NULL,
+    reason_text       TEXT,
+    evidence_refs_json TEXT NOT NULL DEFAULT '[]',
+    evidence_set_digest TEXT NOT NULL,
+    report_status     TEXT NOT NULL,
+    requested_by      TEXT NOT NULL,
+    requester_kind    TEXT NOT NULL CHECK (requester_kind IN ('human','agent')),
+    on_behalf_of      TEXT,
+    incident_id       TEXT REFERENCES incidents(incident_id),
+    investigation_id  TEXT REFERENCES investigations(investigation_id),
+    recovery_id       TEXT REFERENCES recoveries(recovery_id),
+    conversation_id   TEXT,
+    turn_id           TEXT,
+    agent_id          TEXT,
+    environment_id    TEXT NOT NULL,
+    environment_class TEXT NOT NULL CHECK (environment_class IN ('production','non_production_approved','non_production_unapproved','unknown')),
+    target_json       TEXT NOT NULL,
+    scope_json        TEXT NOT NULL DEFAULT '{}',
+    parameters_json   TEXT NOT NULL DEFAULT '{}',
+    expected_before_digest TEXT,
+    before_image_json TEXT,
+    risk_class        TEXT NOT NULL CHECK (risk_class IN ('LOW','MODERATE','HIGH','CRITICAL','UNKNOWN')),
+    risk_rule         TEXT NOT NULL,
+    risk_policy_version TEXT NOT NULL,
+    policy_set_version TEXT NOT NULL,
+    policy_set_digest TEXT NOT NULL,
+    authorisation_decision_id TEXT,
+    authorisation_outcome TEXT CHECK (authorisation_outcome IS NULL OR authorisation_outcome IN ('ALLOW_AUTONOMOUS','REQUIRE_APPROVAL','BLOCK')),
+    invariant_result_json TEXT,
+    approval_request_id TEXT,
+    approval_digest_version INTEGER CHECK (approval_digest_version IS NULL OR approval_digest_version IN (1, 2)),
+    approved_by       TEXT,
+    decided_at        TEXT,
+    claim_id          TEXT,
+    grant_id          TEXT,
+    idempotency_key   TEXT NOT NULL,
+    execution_status  TEXT NOT NULL DEFAULT 'not_run' CHECK (execution_status IN ('not_run','granted','started','committed','rolled_back','unknown')),
+    execution_started_at TEXT,
+    execution_finished_at TEXT,
+    executor_result_json TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'not_run' CHECK (verification_status IN ('not_run','passed','failed','inconclusive','unavailable')),
+    verification_digest TEXT,
+    after_image_digest TEXT,
+    failure_code      TEXT,
+    failure_detail    TEXT,
+    uncertain_kind    TEXT CHECK (uncertain_kind IS NULL OR uncertain_kind IN ('interrupted','unrecorded_success','unrecorded_failure','verification_unavailable','verification_mismatch')),
+    reconciled_by     TEXT,
+    reconciled_at     TEXT,
+    reconcile_note    TEXT,
+    ledger_entry_ids_json TEXT NOT NULL DEFAULT '[]',
+    ledger_receipts_json TEXT NOT NULL DEFAULT '[]',
+    ledger_commit_state TEXT NOT NULL DEFAULT 'not_recorded' CHECK (ledger_commit_state IN ('not_recorded','committed','pending_outbox','degraded')),
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    completed_at      TEXT,
+    expires_at        TEXT
+);
+CREATE UNIQUE INDEX ux_operations_open_key ON operations(idempotency_key) WHERE state IN ('PROPOSED','VALIDATING','AUTHORISED','PENDING_APPROVAL','APPROVED','EXECUTING','VERIFYING','UNCERTAIN');
+CREATE UNIQUE INDEX ux_operations_inflight_target ON operations(environment_id, target_json) WHERE state IN ('EXECUTING','VERIFYING','UNCERTAIN');
+CREATE UNIQUE INDEX ux_operations_approval ON operations(approval_request_id) WHERE approval_request_id IS NOT NULL;
+CREATE UNIQUE INDEX ux_operations_recovery ON operations(recovery_id) WHERE recovery_id IS NOT NULL;
+CREATE INDEX ix_operations_state ON operations(state, updated_at);
+CREATE INDEX ix_operations_incident ON operations(incident_id, created_at);
+CREATE INDEX ix_operations_requester ON operations(requested_by, created_at);
+CREATE INDEX ix_operations_expiry ON operations(expires_at) WHERE state IN ('PENDING_APPROVAL','APPROVED','AUTHORISED');
+
+CREATE TABLE operation_events (
+    event_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    operation_id    TEXT NOT NULL REFERENCES operations(operation_id),
+    from_state      TEXT,
+    to_state        TEXT NOT NULL,
+    reason_code     TEXT NOT NULL,
+    actor           TEXT NOT NULL,
+    occurred_at     TEXT NOT NULL,
+    ledger_entry_id TEXT
+);
+CREATE INDEX ix_operation_events_operation ON operation_events(operation_id, event_id);
+
+CREATE TABLE operation_allowed_transitions (
+    from_state TEXT NOT NULL,
+    to_state   TEXT NOT NULL,
+    rule_id    TEXT NOT NULL,
+    PRIMARY KEY (from_state, to_state)
+);
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PROPOSED','VALIDATING','EXEC-001');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PROPOSED','CANCELLED','LIFE-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VALIDATING','AUTHORISED','RISK-007');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VALIDATING','PENDING_APPROVAL','RISK-005');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VALIDATING','BLOCKED','FAIL-001');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VALIDATING','CANCELLED','LIFE-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('AUTHORISED','EXECUTING','EXEC-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('AUTHORISED','EXPIRED','EXEC-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('AUTHORISED','BLOCKED','INV-010');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('AUTHORISED','CANCELLED','LIFE-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PENDING_APPROVAL','APPROVED','HUM-001');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PENDING_APPROVAL','REJECTED','HUM-005');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PENDING_APPROVAL','EXPIRED','EXEC-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PENDING_APPROVAL','BLOCKED','PADM-007');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('PENDING_APPROVAL','CANCELLED','LIFE-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('APPROVED','EXECUTING','EXEC-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('APPROVED','EXPIRED','EXEC-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('APPROVED','BLOCKED','INV-010');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('APPROVED','CANCELLED','LIFE-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('EXECUTING','VERIFYING','INV-017');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('EXECUTING','FAILED','DATA-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('EXECUTING','UNCERTAIN','INV-016');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VERIFYING','SUCCEEDED','LIFE-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VERIFYING','FAILED','LIFE-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('VERIFYING','UNCERTAIN','ASSUR-004');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('UNCERTAIN','FAILED','HUM-006');
+INSERT INTO operation_allowed_transitions (from_state, to_state, rule_id) VALUES ('UNCERTAIN','SUCCEEDED','HUM-006');
+
+CREATE TRIGGER trg_operations_start_proposed BEFORE INSERT ON operations
+WHEN NEW.state <> 'PROPOSED' OR NEW.version <> 1
+BEGIN SELECT RAISE(ABORT, 'operation_must_start_proposed'); END;
+
+CREATE TRIGGER trg_operations_transition BEFORE UPDATE OF state ON operations
+WHEN NOT EXISTS (SELECT 1 FROM operation_allowed_transitions t WHERE t.from_state = OLD.state AND t.to_state = NEW.state)
+BEGIN SELECT RAISE(ABORT, 'invalid_operation_transition'); END;
+
+CREATE TRIGGER trg_operations_version BEFORE UPDATE ON operations
+WHEN NEW.version <> OLD.version + 1
+BEGIN SELECT RAISE(ABORT, 'operation_version_not_incremented'); END;
+
+CREATE TRIGGER trg_operations_identity BEFORE UPDATE OF operation_id, kind, action_type, proposal_digest, requested_by,
+    requester_kind, on_behalf_of, idempotency_key, created_at ON operations
+BEGIN SELECT RAISE(ABORT, 'operation_identity_is_immutable'); END;
+
+CREATE TRIGGER trg_operation_events_append_only BEFORE UPDATE OF event_id, operation_id, from_state, to_state, reason_code,
+    actor, occurred_at ON operation_events
+BEGIN SELECT RAISE(ABORT, 'operation_events_are_append_only'); END;
+
+CREATE TRIGGER trg_transitions_no_insert BEFORE INSERT ON operation_allowed_transitions
+BEGIN SELECT RAISE(ABORT, 'transition_table_is_fixed'); END;
+
+CREATE TRIGGER trg_transitions_no_update BEFORE UPDATE ON operation_allowed_transitions
+BEGIN SELECT RAISE(ABORT, 'transition_table_is_fixed'); END;
+
+"""
+
+# Migration 3 (Phase 7 milestone 7.1, CF7-04 option A, owner-approved): protective triggers that refuse row removal from
+# the three operation tables, whatever the connection's foreign-key setting. Each body only aborts. The exact form
+# "CREATE TRIGGER <name> BEFORE DELETE ON <table> BEGIN SELECT RAISE(ABORT, '<code>'); END" is the one form the static
+# test in tests/test_api_persistence.py accepts; any other destructive SQL in this package still fails it.
+_MIGRATION_3 = """
+CREATE TRIGGER trg_operations_no_delete BEFORE DELETE ON operations
+BEGIN SELECT RAISE(ABORT, 'operations_are_not_deleted'); END;
+
+CREATE TRIGGER trg_operation_events_no_delete BEFORE DELETE ON operation_events
+BEGIN SELECT RAISE(ABORT, 'operation_events_are_append_only'); END;
+
+CREATE TRIGGER trg_transitions_no_delete BEFORE DELETE ON operation_allowed_transitions
+BEGIN SELECT RAISE(ABORT, 'transition_table_is_fixed'); END;
+"""
+
+# Migration 4 (Phase 7 milestone 7.2, owner-approved): stored responses for the Idempotency-Key header of the mutating
+# approval and operation routes. One row per (caller, route, key); a row older than the retention period may be replaced.
+_MIGRATION_4 = """
+CREATE TABLE api_idempotency_keys (
+    caller          TEXT NOT NULL,
+    route           TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    request_digest  TEXT NOT NULL,
+    status_code     INTEGER NOT NULL,
+    response_json   TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (caller, route, idempotency_key)
+);
+CREATE INDEX ix_api_idempotency_created ON api_idempotency_keys(created_at);
+"""
+
 # (version, script). Append only; never edit a released migration.
-MIGRATIONS: list[tuple[int, str]] = [(1, _MIGRATION_1)]
+MIGRATIONS: list[tuple[int, str]] = [(1, _MIGRATION_1), (2, _MIGRATION_2), (3, _MIGRATION_3), (4, _MIGRATION_4)]
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 
@@ -195,5 +380,25 @@ class OperationsDatabase:
             raise StoreError("migration_failed") from exc
 
 
+_TRIGGER_START = re.compile(r"^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b", re.IGNORECASE)
+_TRIGGER_END = re.compile(r"\bEND$", re.IGNORECASE)
+
+
 def _split(script: str) -> list[str]:
-    return [s.strip() for s in script.split(";") if s.strip()]
+    """Split a migration into statements on ';'. A ``CREATE TRIGGER ... BEGIN ...; END`` body contains ';' itself, so its
+    pieces are joined back until the closing END. Scripts without triggers split exactly as before."""
+    statements: list[str] = []
+    pending: list[str] = []
+    for part in script.split(";"):
+        if not pending and not part.strip():
+            continue
+        pending.append(part)
+        text = ";".join(pending).strip()
+        if _TRIGGER_START.match(text) and not _TRIGGER_END.search(text):
+            continue  # inside a trigger body: keep collecting
+        if text:
+            statements.append(text)
+        pending = []
+    if pending and ";".join(pending).strip():
+        statements.append(";".join(pending).strip())  # an unterminated trigger: let SQLite reject it (migration fails)
+    return statements

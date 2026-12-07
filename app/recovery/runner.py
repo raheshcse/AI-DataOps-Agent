@@ -8,7 +8,9 @@ has been written. Even then it re-checks everything that matters, in this order,
 2. suspension re-check (time-of-check/time-of-use)
 3. read-only precondition
 4. atomic, single-use consumption of the approval (binding, seal, expiry, approver role all re-validated)
-5. execute, then verify the postcondition independently
+5. execute, then write the VSL action record (``write_action``: evidence for ``VerbaLedger.enforcement``), then verify the
+   postcondition independently. If the action record cannot be written, a verified effect is reported ``succeeded_unrecorded``,
+   never ``executed``
 6. write the result record
 
 Outcome vocabulary returned to the workflow (``status``): ``executed`` (done AND verified), ``blocked``
@@ -168,20 +170,41 @@ class RecoveryRunner:
         except Exception as exc:  # noqa: BLE001 - store failure before any side effect: block
             return finish("blocked", "recovery_blocked", [f"approval_store_error:{type(exc).__name__}"])
 
-        # 5. side effect, then independent verification
+        # 5. side effect, then independent verification. The action record (vsl-core write_action) is written right after the
+        #    effect, from this code path, under the decision's id: with the gate-decision records written before it, it lets
+        #    VerbaLedger.enforcement() show that an allowing gate decision preceded the effect. It is only ever written here, after
+        #    every gate, claim and approval check has passed, so a blocked or failed-precondition outcome never has one.
         try:
             detail = self.executor.execute(validated, facts)
         except AutomationDeniedException:
             raise
         except Exception as exc:  # noqa: BLE001 - the effect may be partial: report UNCERTAIN, never success
-            return finish("uncertain", "recovery_uncertain", ["exception_during_execution"], error=type(exc).__name__)
+            unrecorded = self._record_action(did, attempt.entry_id, record.request_id, action, "raised")
+            return finish("uncertain", "recovery_uncertain", ["exception_during_execution", *unrecorded],
+                          error=type(exc).__name__)
+        unrecorded = self._record_action(did, attempt.entry_id, record.request_id, action, "returned")
         try:
             result = self.executor.verify(validated, facts, detail)
         except AutomationDeniedException:
             raise
         except Exception as exc:  # noqa: BLE001
-            return finish("uncertain", "recovery_uncertain", ["exception_during_verification"], error=type(exc).__name__)
+            return finish("uncertain", "recovery_uncertain", ["exception_during_verification", *unrecorded],
+                          error=type(exc).__name__)
         if not result.verified:
-            return finish("verification_failed", "recovery_verification_failed", ["postcondition_not_met"],
+            return finish("verification_failed", "recovery_verification_failed", ["postcondition_not_met", *unrecorded],
                           verification=result.verification)
+        if unrecorded:  # done and independently verified, but the enforcement evidence is missing: never a clean success
+            return finish("succeeded_unrecorded", "recovery_succeeded", list(unrecorded), verification=result.verification)
         return finish("executed", "recovery_succeeded", [], verification=result.verification)
+
+    def _record_action(self, decision_id: str, cause_entry_id: str, request_id: str, action: str, result: str) -> list[str]:
+        """Write the action record once. Returns ``[]`` or ``['action_record_failed']``; it never retries and never raises
+        except for a VSL denial, so a ledger failure cannot hide the outcome of an effect that already happened."""
+        try:
+            self.recorder.action(action_name=action, decision_id=decision_id, caused_by=cause_entry_id,
+                                 request_id=request_id, execution_result=result)
+        except AutomationDeniedException:
+            raise
+        except GovernanceLedgerError:
+            return ["action_record_failed"]
+        return []

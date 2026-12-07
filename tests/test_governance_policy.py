@@ -1,4 +1,4 @@
-"""Phase 6 unit tests: policy declarations, assurance derivation, conformance."""
+"""Phase 6 unit tests: policy declarations, no deprecated assurance claims, conformance."""
 
 import asyncio
 import warnings
@@ -6,7 +6,6 @@ import warnings
 import pytest
 from vsl_core.conformance.suite import run_conformance_suite
 from vsl_core.exceptions import AutomationDeniedException, InvariantViolation
-from vsl_core.metrics import AssuranceLevel
 from vsl_langgraph import LangGraphAdapter
 
 from app.governance import GovernanceConfigError, build_policy
@@ -25,12 +24,13 @@ def test_the_official_conformance_suite_passes_for_the_langgraph_adapter():
         assert run_conformance_suite(LangGraphAdapter()) == []
 
 
-def test_every_construct_derives_low_assurance_from_stated_f1_f2_facts():
-    policy = build_policy()
-    for construct in (policy.pre_node, policy.allowlist_invariant, policy.suspension_invariant):
-        assert construct.assurance_basis.f1_pre_commitment is True
-        assert construct.assurance_basis.f2_modification.value == "NONE"
-        assert construct.assurance_level is AssuranceLevel.LOW
+def test_the_policy_makes_no_assurance_claim_and_raises_no_vsl_deprecation_warning():
+    """vsl-core 0.4.0 ignores ``assurance_basis`` (FutureWarning, rejected in 1.0). Whether a gate held before an action is
+    computed from the ledger (see tests/test_governance_enforcement.py), so the policy must not declare a level."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        policy = build_policy()  # passing an assurance_basis anywhere would raise here
+    assert policy.pre_node.name and policy.allowlist_invariant.name and policy.suspension_invariant.name
 
 
 def test_the_policy_declares_a_terminal_that_needs_a_human_and_invariants_that_enter_it():

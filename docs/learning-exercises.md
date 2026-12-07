@@ -11,8 +11,8 @@ match them exactly** - if it does not, that difference is a finding worth unders
 
 | # | Task | Command | Expected | Status |
 |---|---|---|---|---|
-| A1 | SQL Server installed and running | `Get-Service 'MSSQL*'` | `MSSQL$SQLEXPRESS03` Running | **Evidence** (your earlier output showed it running) |
-| A2 | Instance and authentication method | `sqlcmd -S .\SQLEXPRESS03 -E -C -Q "SELECT @@SERVERNAME, SERVERPROPERTY('IsIntegratedSecurityOnly')"` | server name `...\SQLEXPRESS03`; `1` = Windows-only, `0` = Mixed | **Pending** (the earlier attempt used `localhost`, which is the default instance) |
+| A1 | SQL Server installed and running | `Get-Service 'MSSQL*'` | `MSSQL$YOUR_INSTANCE` Running | **Evidence** (your earlier output showed it running) |
+| A2 | Instance and authentication method | `sqlcmd -S .\YOUR_INSTANCE -E -C -Q "SELECT @@SERVERNAME, SERVERPROPERTY('IsIntegratedSecurityOnly')"` | server name `...\YOUR_INSTANCE`; `1` = Windows-only, `0` = Mixed | **Pending** (the earlier attempt used `localhost`, which is the default instance) |
 | A3 | ODBC driver installed | `Get-OdbcDriver \| Where-Object Name -like '*SQL Server*'` | `ODBC Driver 18 for SQL Server` 64-bit | **Evidence** (17 and 18, 64-bit present) |
 | A4 | Python is 64-bit | `python -c "import struct;print(struct.calcsize('P')*8)"` | `64` | **Evidence** (3.10.11, 64-bit) |
 | A5 | Install new dependencies | `pip install -r requirements.txt` | installs `sqlalchemy`, `pyodbc` with no errors | **Pending** |
@@ -32,7 +32,7 @@ match them exactly** - if it does not, that difference is a finding worth unders
 | C1 | Create database and tables | `python -m scripts.db_init` | "Created database 'dataops_sim'" and 12 tables; re-running says everything exists | **Pending** |
 | C2 | Seed baseline | `python -m scripts.db_seed` | "Seeded baseline: customers=50, products=20, orders=173, order_items=448, ..."; running it again prints "Already seeded" | **Pending** |
 | C3 | Verify tables, relationships, counts | `python -m scripts.db_verify` | every line `[PASS]`, final line `BASELINE HEALTHY` | **Pending** |
-| C4 | Look at the tables yourself | `sqlcmd -S .\SQLEXPRESS03 -E -C -d dataops_sim -Q "SELECT name FROM sys.tables ORDER BY name"` and `... -Q "SELECT OBJECT_NAME(parent_object_id) AS child, OBJECT_NAME(referenced_object_id) AS parent FROM sys.foreign_keys ORDER BY 1"` | the 12 tables; FK pairs such as `orders -> customers`, `order_items -> orders/products` | **Pending** |
+| C4 | Look at the tables yourself | `sqlcmd -S .\YOUR_INSTANCE -E -C -d dataops_sim -Q "SELECT name FROM sys.tables ORDER BY name"` and `... -Q "SELECT OBJECT_NAME(parent_object_id) AS child, OBJECT_NAME(referenced_object_id) AS parent FROM sys.foreign_keys ORDER BY 1"` | the 12 tables; FK pairs such as `orders -> customers`, `order_items -> orders/products` | **Pending** |
 | C5 | See idempotency | run C2 again, then `python -m scripts.show counts` | counts unchanged | **Pending** |
 
 ## D. A successful pipeline run
@@ -76,7 +76,7 @@ Mark each only after you have found the evidence yourself.
 | # | Task | Command | Expected | Status |
 |---|---|---|---|---|
 | G1 | Unit tests (no SQL Server) | `pytest` | `179 passed, 14 skipped` (the 14 are the integration tests) on the machine I used; yours should show 0 failed | **Pending** |
-| G2 | Integration tests (real SQL Server) | `$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\SQLEXPRESS03'; pytest -m integration -v` | `14 passed`. They create/use database **`dataops_sim_test`** only (never `dataops_sim`) with Windows authentication | **Pending - never run by me** |
+| G2 | Integration tests (real SQL Server) | `$env:RUN_SQLSERVER_TESTS='1'; $env:DB_SERVER='.\YOUR_INSTANCE'; pytest -m integration -v` | `14 passed`. They create/use database **`dataops_sim_test`** only (never `dataops_sim`) with Windows authentication | **Pending - never run by me** |
 | G3 | Interpret a failure | If one fails read the first `E` line: connection errors = see [windows-setup.md](windows-setup.md) section 6; `AssertionError` = real behavioural difference between SQL Server and the in-memory model - report it | - | **Pending** |
 
 Unset the integration variables afterwards (`Remove-Item Env:RUN_SQLSERVER_TESTS`) so a plain `pytest` skips them again.

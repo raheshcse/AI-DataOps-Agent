@@ -16,15 +16,21 @@ READ = frozenset({"incident:read", "investigation:read", "approval:read", "recov
 INVESTIGATE = frozenset({"incident:create", "investigation:run"})
 OPERATE = frozenset({"recovery:request", "recovery:resume", "ticket:manage"})
 DECIDE = frozenset({"approval:decide"})
+DATABASE = frozenset({"database:read"})  # read-only multi-database explorer (metadata, counts, paged rows)
 LEDGER = frozenset({"ledger:read"})  # read-only VerbaLedger Explorer API; a separate boundary
+# Phase 7 milestone 7.2 (OD6-03, owner-approved). Reaching a route is not authority: ApprovalService still checks the
+# per-action approval permission and separation of duties for every decision and cancellation.
+APPROVAL_LIST = frozenset({"approval:list"})      # the approval queue (values masked unless the caller can decide)
+APPROVAL_CANCEL = frozenset({"approval:cancel"})  # withdraw a v2 request or an operation before any execution claim
+OPERATION_READ = frozenset({"operation:read"})    # operation records and their status
 
 API_PERMISSIONS: dict[str, frozenset[str]] = {
-    "api_reader": READ | LEDGER,
-    "viewer": READ | LEDGER,
-    "investigator": READ | INVESTIGATE,
-    "operator": READ | INVESTIGATE | OPERATE,
-    "recovery_approver": READ | DECIDE | LEDGER,
-    "recovery_admin": READ | DECIDE | LEDGER,
+    "api_reader": READ | DATABASE | LEDGER | APPROVAL_LIST | OPERATION_READ,
+    "viewer": READ | DATABASE | LEDGER | APPROVAL_LIST | OPERATION_READ,
+    "investigator": READ | DATABASE | INVESTIGATE | OPERATION_READ,
+    "operator": READ | DATABASE | INVESTIGATE | OPERATE | OPERATION_READ,
+    "recovery_approver": READ | DATABASE | DECIDE | LEDGER | APPROVAL_LIST | APPROVAL_CANCEL | OPERATION_READ,
+    "recovery_admin": READ | DATABASE | DECIDE | LEDGER | APPROVAL_LIST | APPROVAL_CANCEL | OPERATION_READ,
     "governance_authority": frozenset(),
 }
 
