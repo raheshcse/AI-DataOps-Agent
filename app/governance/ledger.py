@@ -12,9 +12,11 @@ loses it; the file is single-host with no durability claim beyond ``fsync``.
 from __future__ import annotations
 
 import os
+import threading
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from vsl_core.exceptions import AutomationDeniedException
 from vsl_core.governance import GovernanceAuthority, request_re_enablement
@@ -25,6 +27,7 @@ from vsl_core.ledger import (
     LedgerEntryType,
     VerbaLedger,
     VerificationResult,
+    _CrossProcessFileLock,  # the SAME sibling ``.lock`` file JsonlLedgerStore.append holds; see SerialisedJsonlLedgerStore
 )
 
 from app.governance.vsl_compat import REQUIRED_CORE, core_missing_features
@@ -39,6 +42,55 @@ class GovernanceConfigError(Exception):
 
 class GovernanceLedgerError(Exception):
     """The ledger could not be read, verified or written; no protected action may run."""
+
+
+class SerialisedJsonlLedgerStore(JsonlLedgerStore):
+    """``JsonlLedgerStore`` whose READS are serialised with its appends across every store instance on the same file.
+
+    Why: vsl-core's ``append`` holds a cross-process file lock, but ``all_entries`` and ``last_entry`` (and therefore
+    ``VerbaLedger.write``'s pre-append tail check and ``verify_integrity``) take only a per-object thread lock. When
+    several store objects share one file, which is exactly what concurrent workers resuming one approval are, a reader can
+    observe another writer's line half-written (a write(2) is not atomic with respect to concurrent reads once a line
+    crosses a page boundary). The reader then fails with ``JSONDecodeError`` and, because any ledger failure must stop a
+    protected action, a worker that had ALREADY executed reports ``governance_error`` instead of ``executed``.
+
+    The fix is to make a read and an append mutually exclusive on the same lock file. Nothing about the chain, the entry
+    format or the append path changes. The lock is re-entrant per thread because ``append`` itself calls ``last_entry``.
+    """
+
+    def __init__(self, path: Path | str, *, fsync: bool = False) -> None:
+        super().__init__(path, fsync=fsync)
+        self._held = threading.local()
+
+    @contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        depth = getattr(self._held, "depth", 0)
+        if depth:                                    # this thread already holds the file lock (inside append)
+            self._held.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._held.depth = depth
+            return
+        with self._lock, _CrossProcessFileLock(self.path):
+            self._held.depth = 1
+            try:
+                yield
+            finally:
+                self._held.depth = 0
+
+    def all_entries(self) -> Iterator[LedgerEntry]:
+        with self._exclusive():
+            entries = list(super().all_entries())    # read the whole file while no append can be mid-write
+        yield from entries
+
+    def last_entry(self) -> LedgerEntry | None:
+        with self._exclusive():
+            return super().last_entry()
+
+    def append(self, entry: LedgerEntry) -> LedgerEntry:
+        with self._exclusive():
+            return self._append_locked(entry)
 
 
 LEDGER_BACKENDS = ("jsonl", "immudb")
@@ -63,7 +115,7 @@ def open_ledger(path: Path | str | None = None, *, fsync: bool = True,
             from vsl_core import ImmuDBConfig, ImmuDBLedgerStore
 
             return VerbaLedger(ImmuDBLedgerStore(target, ImmuDBConfig.from_env(), fsync=fsync))
-        return VerbaLedger(JsonlLedgerStore(target, fsync=fsync))
+        return VerbaLedger(SerialisedJsonlLedgerStore(target, fsync=fsync))
     except OSError as exc:
         raise GovernanceConfigError(f"cannot open the governance ledger at {target}: {type(exc).__name__}") from exc
 
