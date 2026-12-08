@@ -496,20 +496,56 @@ def test_t18_only_the_runner_calls_the_executors_execute_method():
     assert callers == ["runner.py"], callers
 
 
+STATE_CHANGING_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+PINNED_STATE_CHANGING_ROUTES = {
+    ("POST", "/approvals/{request_id}/decision"), ("POST", "/incidents"),
+    ("POST", "/incidents/{incident_id}/investigations"), ("POST", "/incidents/{incident_id}/recoveries"),
+    ("POST", "/recoveries/{recovery_id}/resume"), ("POST", "/simulator/incidents/{incident_id}/import"),
+    ("POST", "/incidents/{incident_id}/ticket"), ("POST", "/incidents/{incident_id}/ticket/sync"),
+    # Milestone 7.2 (owner-approved): withdraw a v2 request or an operation before any execution claim
+    ("POST", "/approvals/{request_id}/cancel"), ("POST", "/operations/{operation_id}/cancel"),
+}
+
+
+def _state_changing(routes) -> list[tuple[str, str]]:
+    return [(method, route.path) for route in routes for method in sorted(getattr(route, "methods", None) or ())
+            if method in STATE_CHANGING_METHODS]
+
+
 def test_t18_the_set_of_state_changing_http_routes_is_pinned_and_none_executes_recovery_except_resume():
-    from app.api.v1.routes import approvals, incidents, recoveries, simulator, tickets
-    found = set()
-    for module in (approvals, incidents, recoveries, simulator, tickets):
-        for route in module.router.routes:
-            for method in getattr(route, "methods", ()) or ():
-                if method in ("POST", "PUT", "PATCH", "DELETE"):
-                    found.add((method, route.path))
-    assert found == {("POST", "/approvals/{request_id}/decision"), ("POST", "/incidents"),
-                     ("POST", "/incidents/{incident_id}/investigations"), ("POST", "/incidents/{incident_id}/recoveries"),
-                     ("POST", "/recoveries/{recovery_id}/resume"), ("POST", "/simulator/incidents/{incident_id}/import"),
-                     ("POST", "/incidents/{incident_id}/ticket"), ("POST", "/incidents/{incident_id}/ticket/sync")}
-    src = Path(approvals.__file__).read_text(encoding="utf-8")
-    assert ".execute(" not in src and "RecoveryExecutor" not in src   # the decision route records a decision only
+    from app.api.v1.routes import approvals, incidents, operations, recoveries, simulator, tickets
+    found = [r for module in (approvals, incidents, operations, recoveries, simulator, tickets)
+             for r in _state_changing(module.router.routes)]
+    assert len(found) == len(set(found)), found   # each route registered exactly once
+    assert set(found) == PINNED_STATE_CHANGING_ROUTES
+    from app.services import approval_api
+    for module in (approvals, operations, approval_api):   # decision and cancel routes record a decision only
+        src = Path(module.__file__).read_text(encoding="utf-8")
+        assert ".execute(" not in src and "RecoveryExecutor" not in src, module.__name__
+
+
+def test_t18_no_state_changing_route_exists_outside_the_pin():
+    """The whole assembled API, not a hand-picked module list: a new router with a write route cannot slip past T-18."""
+    from app.api.simulation import router as root_simulation_router
+    from app.api.v1 import create_api_app
+
+    def no_services():
+        raise AssertionError("listing routes must not build services")
+
+    def flatten(routes):
+        # FastAPI 0.143 keeps each include_router() as an _IncludedRouter wrapping the original APIRouter; older
+        # releases copy the routes in directly. Anything this walk does not recognise fails closed, never silently.
+        for route in routes:
+            if getattr(route, "methods", None) is not None:
+                yield route
+            elif getattr(route, "original_router", None) is not None:
+                yield from flatten(route.original_router.routes)
+            else:
+                raise AssertionError(f"unrecognised route object {type(route).__name__}: extend the T-18 walk")
+
+    found = _state_changing(flatten(create_api_app(no_services).routes))
+    assert sorted(found) == sorted(PINNED_STATE_CHANGING_ROUTES), found
+    assert _state_changing(root_simulation_router.routes) == []
 
 
 # ============================================================================================ T-19 / T-20
