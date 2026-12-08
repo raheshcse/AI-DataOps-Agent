@@ -1,6 +1,8 @@
 """Regression: the original 11-tool simulation MCP server is unchanged by the Ecommerce work.
 
-``tests/data/sim_mcp_catalogue.json`` was generated from the unmodified code before the Ecommerce changes.
+``tests/data/sim_mcp_catalogue.json`` is the catalogue of the unmodified code before the Ecommerce changes. The original
+snapshot was never committed and was lost; the committed file is a documented RECONSTRUCTION from commit c0799f2 (the
+last pre-Ecommerce commit), made with ``python -m scripts.reconstruct_sim_mcp_catalogue``. See tests/data/README.md.
 """
 
 from __future__ import annotations

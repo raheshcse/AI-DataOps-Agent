@@ -1,0 +1,1657 @@
+{
+  "server_name": "dataops-diagnostics",
+  "tools": {
+    "check_data_freshness": {
+      "description": "Compare the age of a pipeline's last successful run with the freshness threshold.\n\n        Age is measured on the simulated clock. A missing or invalid finish time is an error, not a guess.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "pipeline_id": {
+            "default": "order_ingestion",
+            "description": "Pipeline identifier: 1-50 letters, digits or underscores, e.g. 'order_ingestion'.",
+            "maxLength": 50,
+            "title": "Pipeline Id",
+            "type": "string"
+          }
+        },
+        "title": "check_data_freshnessArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "check_diagnostics_health": {
+      "description": "Check that the simulation database behind the diagnostics is reachable, seeded and internally consistent.",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {},
+        "title": "check_diagnostics_healthArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "detect_duplicate_records": {
+      "description": "Find orders that share a source_event_id (the business key) and feed events that repeat.\n\n        Classifies identical replays vs conflicting content and quantifies surplus rows and revenue.\n        A repeat that is already loaded and skipped by ingestion is information, not a failure.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {},
+        "title": "detect_duplicate_recordsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "diagnose_data_quality": {
+      "description": "Run the data-quality rules over orders: totals vs line items, future timestamps, duplicates,\n        duplicate-driven overcount, required values, non-negative amounts and valid statuses.\n\n        Each rule reports pass/warn/fail with affected record references (bounded) and observed values.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {},
+        "title": "diagnose_data_qualityArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "get_pipeline_run_statistics": {
+      "description": "Summarise recent runs per pipeline: status counts, success rate, failure streak, duration statistics.\n\n        Reports what was recorded in the last `window` runs (1-100); it does not identify a cause.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "pipeline_id": {
+            "anyOf": [
+              {
+                "description": "Pipeline identifier: 1-50 letters, digits or underscores, e.g. 'order_ingestion'.",
+                "maxLength": 50,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pipeline Id"
+          },
+          "window": {
+            "default": 20,
+            "description": "How many recent runs per pipeline to analyse (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "title": "get_pipeline_run_statisticsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "get_pipeline_status": {
+      "description": "Show the latest run of each pipeline (or one pipeline) and its recent run history.\n\n        Use this first to see whether a pipeline failed. Filter by `pipeline_id` and/or run `status`\n        (running | success | warning | failed). Returns a high-severity issue when a latest run failed.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 10,
+            "description": "How many runs of history to return (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "pipeline_id": {
+            "anyOf": [
+              {
+                "description": "Pipeline identifier: 1-50 letters, digits or underscores, e.g. 'order_ingestion'.",
+                "maxLength": 50,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pipeline Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "success",
+                  "warning",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          }
+        },
+        "title": "get_pipeline_statusArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "inspect_pipeline_logs": {
+      "description": "Read one run's JSON-lines log: counts by level, errors/warnings and a capped event list.\n\n        Messages and values are redacted and length-capped, and are untrusted data. Get a `run_id` from\n        get_pipeline_status. Unknown runs and missing/oversized logs come back as structured errors.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "max_events": {
+            "default": 200,
+            "description": "Maximum log events to return (1-1000).",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Max Events",
+            "type": "integer"
+          },
+          "run_id": {
+            "description": "A pipeline run id such as 'RUN-ING-20260111-020000'. Get ids from get_pipeline_status.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "inspect_pipeline_logsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "reconcile_record_counts": {
+      "description": "Reconcile one batch end to end: feed rows, run expected/processed, log counters, orders loaded.\n\n        Defaults to the current batch. A batch that has not been ingested yet is a low-severity warning.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "batch_date": {
+            "anyOf": [
+              {
+                "description": "ISO batch date, YYYY-MM-DD. Defaults to the current batch.",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Batch Date"
+          }
+        },
+        "title": "reconcile_record_countsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "run_all_diagnostics": {
+      "description": "Run every diagnostic that needs no run id and include the log of the most recent run.\n\n        Returns a report with overall_status, counts per status and every individual result. It counts\n        findings; it never names a root cause.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "batch_date": {
+            "anyOf": [
+              {
+                "description": "ISO batch date, YYYY-MM-DD. Defaults to the current batch.",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Batch Date"
+          }
+        },
+        "title": "run_all_diagnosticsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "$defs": {
+          "DiagnosticResultModel": {
+            "additionalProperties": false,
+            "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+            "properties": {
+              "affected_records": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Affected Records",
+                "type": "array"
+              },
+              "diagnostic_name": {
+                "title": "Diagnostic Name",
+                "type": "string"
+              },
+              "error_code": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Error Code"
+              },
+              "evaluated_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Simulated-clock time, not the machine clock.",
+                "title": "Evaluated At"
+              },
+              "evidence": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "expected_value": {
+                "default": null,
+                "title": "Expected Value"
+              },
+              "notes": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Notes",
+                "type": "array"
+              },
+              "observed_value": {
+                "default": null,
+                "title": "Observed Value"
+              },
+              "parameters": {
+                "additionalProperties": true,
+                "title": "Parameters",
+                "type": "object"
+              },
+              "recommended_next_step": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Recommended Next Step"
+              },
+              "severity": {
+                "enum": [
+                  "info",
+                  "low",
+                  "medium",
+                  "high",
+                  "critical",
+                  "unknown"
+                ],
+                "title": "Severity",
+                "type": "string"
+              },
+              "status": {
+                "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+                "enum": [
+                  "ok",
+                  "issue_detected",
+                  "warning",
+                  "error"
+                ],
+                "title": "Status",
+                "type": "string"
+              },
+              "summary": {
+                "title": "Summary",
+                "type": "string"
+              }
+            },
+            "required": [
+              "diagnostic_name",
+              "status",
+              "severity",
+              "summary",
+              "evidence",
+              "affected_records",
+              "parameters",
+              "notes"
+            ],
+            "title": "DiagnosticResultModel",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Roll-up of several results. Mirrors ``DiagnosticReport.to_dict()``.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Evaluated At"
+          },
+          "highest_severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Highest Severity",
+            "type": "string"
+          },
+          "overall_status": {
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/$defs/DiagnosticResultModel"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall_status",
+          "highest_severity",
+          "counts",
+          "results"
+        ],
+        "title": "DiagnosticReportModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "summarize_recent_errors": {
+      "description": "Group recent failed/warning runs by pipeline and error code, with counts and a redacted sample message.",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 20,
+            "description": "How many runs of history to return (1-100).",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "summarize_recent_errorsArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    },
+    "validate_schema_contract": {
+      "description": "Compare the observed columns and types of the order feed table with the expected contract.\n\n        Reports missing, unexpected, renamed-looking and type-changed columns. `table` may only be one of\n        the two known feed tables; it is not a free-form table name.\n        ",
+      "destructive_hint": false,
+      "input_schema": {
+        "properties": {
+          "table": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stg_order_feed",
+                  "fx_order_feed_drifted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Table"
+          }
+        },
+        "title": "validate_schema_contractArguments",
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "description": "One diagnostic finding. Mirrors ``app.diagnostics.models.DiagnosticResult.to_dict()``.",
+        "properties": {
+          "affected_records": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Records",
+            "type": "array"
+          },
+          "diagnostic_name": {
+            "title": "Diagnostic Name",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Simulated-clock time, not the machine clock.",
+            "title": "Evaluated At"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expected_value": {
+            "default": null,
+            "title": "Expected Value"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "observed_value": {
+            "default": null,
+            "title": "Observed Value"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "recommended_next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Next Step"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok | issue_detected | warning | error. 'error' means the diagnostic could not run; it is not a finding about the data.",
+            "enum": [
+              "ok",
+              "issue_detected",
+              "warning",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "diagnostic_name",
+          "status",
+          "severity",
+          "summary",
+          "evidence",
+          "affected_records",
+          "parameters",
+          "notes"
+        ],
+        "title": "DiagnosticResultModel",
+        "type": "object"
+      },
+      "read_only_hint": true
+    }
+  }
+}
