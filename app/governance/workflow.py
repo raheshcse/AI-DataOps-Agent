@@ -72,6 +72,21 @@ class GovState(TypedDict, total=False):
 
 
 @dataclass(frozen=True)
+class GateEvaluation:
+    """The compiled gates' verdict on a proposal, without running anything (Gateway stage G4)."""
+    decision_id: str
+    suspended: bool
+    allowlisted: bool
+    prenode_passed: bool
+    failed_preconditions: tuple[str, ...]
+    entry_ids: tuple[str, ...]
+
+    @property
+    def only_approval_missing(self) -> bool:
+        return not self.suspended and self.allowlisted and set(self.failed_preconditions) == {"approval_missing_or_mismatched"}
+
+
+@dataclass(frozen=True)
 class GovernanceResult:
     outcome: str
     decision_id: str
@@ -263,6 +278,48 @@ class GovernedActionService:
         return GovernanceResult(outcome, decision_id, action, outcome == "executed",
                                 tuple(state.get("reasons", ())), tuple(state.get("entry_ids", ())),
                                 execution_status=state.get("execution_status", "not_run"))
+
+    async def evaluate(self, proposal: GateInput, *, decision_id: str, caused_by: str | None = None) -> GateEvaluation:
+        """Evaluate the SAME compiled gates for a proposal without running anything (Phase 7 milestone 7.4, Gateway stage G4).
+
+        Each gate's result is written as a gate-decision record under ``decision_id`` (stage ``proposal``). The runner is
+        never called. A gate that raises anything other than a denial propagates, and the caller fails closed. An allowlist
+        violation here blocks the proposal but does not enter the terminal state: nothing was attempted. The terminal
+        state is entered on the execution path, exactly as before."""
+        rec = self.recorder
+        async with self._lock:
+            rec.verify_or_raise()
+            suspended, terminal_id = rec.is_suspended()
+            cand = replace(proposal, suspended=suspended)
+            ids: list[str] = []
+            previous = caused_by or terminal_id
+            for name, gate in ((self.policy.suspension_invariant.name, self.gates.suspension),
+                               (self.policy.allowlist_invariant.name, self.gates.allowlist)):
+                try:
+                    await gate(cand)
+                    allowed = True
+                except AutomationDeniedException:
+                    allowed = False
+                entry = rec.gate_decision(primitive_name=name, decision_id=decision_id, allowed=allowed, caused_by=previous,
+                                          action=_safe(cand.action), stage="proposal")
+                ids.append(entry.entry_id)
+                previous = entry.entry_id
+                if not allowed:  # deny overrides: later gates are not evaluated, and nothing counts as passed
+                    blocked_by_suspension = name == self.policy.suspension_invariant.name
+                    return GateEvaluation(decision_id, suspended=blocked_by_suspension, allowlisted=False,
+                                          prenode_passed=False, failed_preconditions=(), entry_ids=tuple(ids))
+            try:
+                await self.gates.prenode(cand)
+                passed = True
+            except AutomationDeniedException:
+                passed = False
+            failed = failed_preconditions(cand)
+            entry = rec.gate_decision(primitive_name=self.policy.pre_node.name, decision_id=decision_id,
+                                      estimate=preconditions_estimate(cand), gamma_threshold=self.policy.pre_node.gamma_threshold,
+                                      gamma_basis=GAMMA_BASIS, caused_by=previous, action=_safe(cand.action),
+                                      stage="proposal", failed=list(failed))
+            ids.append(entry.entry_id)
+            return GateEvaluation(decision_id, False, True, passed and not failed, tuple(failed), tuple(ids))
 
     def govern_sync(self, proposal: GateInput) -> GovernanceResult:
         return asyncio.run(self.govern(proposal))

@@ -21,11 +21,29 @@ from typing import Any, Callable, Iterator
 from app.operations.model import InvalidOperation, NewOperation, is_operation_id, new_operation_id
 from app.operations.states import OPEN_STATES, PROPOSED, STATES, TERMINAL_STATES, InvalidTransition, transition_allowed
 from app.persistence.database import OperationsDatabase, StoreError
+from app.persistence.governance_store import OutboxEvent, insert_outbox_rows
 
 log = logging.getLogger(__name__)
 
 _JSON_COLUMNS = ("evidence_refs_json", "target_json", "scope_json", "parameters_json", "before_image_json",
                  "invariant_result_json", "executor_result_json", "ledger_entry_ids_json", "ledger_receipts_json")
+# Columns a transition may also set, with their closed value sets (anything else is refused). Identity, binding and
+# evidence columns are never changed by a transition.
+_TRANSITION_DETAILS: dict[str, frozenset[str] | None] = {
+    "uncertain_kind": frozenset({"interrupted", "unrecorded_success", "unrecorded_failure", "verification_unavailable",
+                                 "verification_mismatch"}),
+    "execution_status": frozenset({"not_run", "granted", "started", "committed", "rolled_back", "unknown"}),
+    "verification_status": frozenset({"not_run", "passed", "failed", "inconclusive", "unavailable"}),
+    "failure_code": None,  # a reason code, checked with _CODE
+    # Milestones 7.4 to 7.7: what the Gateway and the governed executor record on the operation. Codes, ids, digests and
+    # timestamps only (checked with _CODE), two bounded JSON documents (checked as JSON), and closed value sets.
+    "authorisation_decision_id": None, "claim_id": None, "grant_id": None, "approved_by": None, "decided_at": None,
+    "execution_started_at": None, "execution_finished_at": None, "verification_digest": None, "after_image_digest": None,
+    "authorisation_outcome": frozenset({"ALLOW_AUTONOMOUS", "REQUIRE_APPROVAL", "BLOCK"}),
+    "ledger_commit_state": frozenset({"not_recorded", "committed", "pending_outbox", "degraded"}),
+    "executor_result_json": "json", "invariant_result_json": "json",
+}
+_MAX_JSON = 2000
 _CODE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")  # reason codes and actor subjects: no free text
 
 
@@ -140,6 +158,14 @@ class OperationRecordStore:
             rows = conn.execute(sql, (*args, limit, offset)).fetchall()
         return [_decode(r) for r in rows]  # type: ignore[misc]
 
+    def open_operations(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Non-terminal operations, oldest change first (UNCERTAIN included: it is open but only a person may close it)."""
+        states = sorted(OPEN_STATES)
+        with self._read() as conn:
+            rows = conn.execute(f"SELECT * FROM operations WHERE state IN ({','.join('?' * len(states))}) "
+                                "ORDER BY updated_at, operation_id LIMIT ?", (*states, limit)).fetchall()
+        return [_decode(r) for r in rows]  # type: ignore[misc]
+
     def get_by_approval(self, approval_request_id: str) -> dict[str, Any] | None:
         with self._read() as conn:
             row = conn.execute("SELECT * FROM operations WHERE approval_request_id = ?", (approval_request_id,)).fetchone()
@@ -164,11 +190,14 @@ class OperationRecordStore:
 
     # ------------------------------------------------------------------------------------------ changes
     def transition(self, operation_id: str, *, to_state: str, reason: str, actor: str, expected_state: str,
-                   expected_version: int) -> dict[str, Any]:
+                   expected_version: int, details: dict[str, str] | None = None,
+                   outbox: "list[OutboxEvent] | tuple[OutboxEvent, ...]" = ()) -> dict[str, Any]:
         """Move one operation to ``to_state``. Refuses any pair outside the permitted table (InvalidTransition), a record
         that changed since it was read (StaleOperation), and a second in-flight operation on one target (TargetBusy)."""
         _check_reason(reason, "reason")
         _check_reason(actor, "actor")
+        extra = dict(details or {})
+        _check_details(extra)
         if to_state not in STATES or not transition_allowed(expected_state, to_state):
             raise InvalidTransition(expected_state, to_state)
         now = self._now()
@@ -180,14 +209,17 @@ class OperationRecordStore:
                     raise OperationNotFound(operation_id)
                 if row["state"] != expected_state or row["version"] != expected_version:
                     raise StaleOperation(operation_id)
+                sets = "".join(f", {col} = ?" for col in extra)  # column names come from the closed table above
                 cur = conn.execute(
                     "UPDATE operations SET state = ?, state_reason = ?, version = version + 1, updated_at = ?, "
-                    "completed_at = COALESCE(?, completed_at) WHERE operation_id = ? AND state = ? AND version = ?",
-                    (to_state, reason, now, completed, operation_id, expected_state, expected_version))
+                    f"completed_at = COALESCE(?, completed_at){sets} WHERE operation_id = ? AND state = ? AND version = ?",
+                    (to_state, reason, now, completed, *extra.values(), operation_id, expected_state, expected_version))
                 if cur.rowcount != 1:
                     raise StaleOperation(operation_id)
                 conn.execute("INSERT INTO operation_events (operation_id, from_state, to_state, reason_code, actor, occurred_at) "
                              "VALUES (?, ?, ?, ?, ?, ?)", (operation_id, expected_state, to_state, reason, actor, now))
+                if outbox:  # transactional outbox: the evidence of this change is written with it, or not at all
+                    insert_outbox_rows(conn, list(outbox), now)
         except sqlite3.IntegrityError as exc:
             if "ux_operations_inflight_target" in str(exc) or "operations.environment_id, operations.target_json" in str(exc):
                 raise TargetBusy(operation_id) from exc
@@ -198,6 +230,27 @@ class OperationRecordStore:
             raise StoreError("storage_error") from exc
         log.info("operation transition", extra={"operation_id": operation_id, "from_state": expected_state,
                                                 "to_state": to_state, "reason_code": reason})
+        record = self.get(operation_id)
+        assert record is not None
+        return record
+
+    def annotate(self, operation_id: str, *, expected_version: int, details: dict[str, str]) -> dict[str, Any]:
+        """Record governance facts on an operation WITHOUT a state change (closed columns only, same checks as
+        ``transition``). Used for the ledger commit state and the authorisation facts of a proposal."""
+        extra = dict(details)
+        if not extra:
+            raise InvalidOperation("details")
+        _check_details(extra)
+        sets = ", ".join(f"{col} = ?" for col in extra)  # column names come from the closed table
+        try:
+            with self._tx() as conn:
+                cur = conn.execute(f"UPDATE operations SET {sets}, version = version + 1, updated_at = ? "
+                                   "WHERE operation_id = ? AND version = ?",
+                                   (*extra.values(), self._now(), operation_id, expected_version))
+                if cur.rowcount != 1:
+                    raise StaleOperation(operation_id)
+        except sqlite3.Error as exc:
+            raise StoreError("storage_error") from exc
         record = self.get(operation_id)
         assert record is not None
         return record
@@ -239,6 +292,25 @@ class OperationRecordStore:
             row = conn.execute(f"SELECT * FROM operations WHERE idempotency_key = ? AND state IN ({','.join('?' * len(open_states))})",
                                (key, *open_states)).fetchone()
         return _decode(row)
+
+
+def _check_details(extra: dict[str, Any]) -> None:
+    for col, value in extra.items():
+        if col not in _TRANSITION_DETAILS:
+            raise InvalidOperation(col)
+        allowed = _TRANSITION_DETAILS[col]
+        if allowed == "json":
+            if not isinstance(value, str) or len(value) > _MAX_JSON:
+                raise InvalidOperation(col)
+            try:
+                json.loads(value)
+            except ValueError:
+                raise InvalidOperation(col) from None
+        elif allowed is None:
+            if not _CODE.match(str(value)):
+                raise InvalidOperation(col)
+        elif value not in allowed:
+            raise InvalidOperation(col)
 
 
 def _check_reason(value: object, name: str) -> None:

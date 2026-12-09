@@ -36,6 +36,7 @@ from typing import Any, Callable, Mapping
 
 from app.governance.ledger import GovernanceLedgerError, GovernanceRecorder
 from app.governance.policy import EvidenceMeta
+from app.operations.catalogue import DATABASE_UPDATE_ACTIONS, KIND as DATABASE_UPDATE_KIND, validate_database_update
 from app.recovery.actions import ACTIONS, ActionRejected, ValidatedAction, validate_action
 from app.recovery.approval_integrity import (
     BindingError,
@@ -280,6 +281,18 @@ def idempotency_key(incident_id: str, action_type: str, parameters: Mapping[str,
     return "idem-" + hashlib.sha256(canonical_json([incident_id, action_type, dict(parameters), target]).encode()).hexdigest()[:40]
 
 
+def _spec(action_type: str) -> Any:
+    """The catalogue entry of an approvable action: the existing recovery catalogue (unchanged, D14) or the separate
+    database-update catalogue (milestone 7.4). Which paths may use which catalogue is enforced by the callers."""
+    return ACTIONS.get(action_type) or DATABASE_UPDATE_ACTIONS.get(action_type)
+
+
+def _validate(action_type: object, parameters: object) -> ValidatedAction:
+    if isinstance(action_type, str) and action_type in DATABASE_UPDATE_ACTIONS:
+        return validate_database_update(action_type, parameters)
+    return validate_action(action_type, parameters)
+
+
 class SqliteApprovalStore:
     """One short-lived connection per call; writes use ``BEGIN IMMEDIATE`` so they serialise across processes."""
 
@@ -469,6 +482,8 @@ class ApprovalService:
                        reason: str, governance_state: str, report_status: str, requested_by: str = "agent",
                        caused_by: str | None = None, decision_id: str | None = None, evidence_meta: tuple[EvidenceMeta, ...] = (),
                        investigation_id: str = "") -> ApprovalRecord:
+        if action.action_type not in ACTIONS:  # a database update can only be approved through a digest-v2 binding
+            raise ApprovalDenied("unknown_action")
         record = self._new_record(incident_id=incident_id, action=action, evidence_refs=evidence_refs, reason=reason,
                                   governance_state=governance_state, report_status=report_status, requested_by=requested_by)
         return self._register(record, caused_by=caused_by, decision_id=decision_id, evidence_meta=evidence_meta,
@@ -487,8 +502,11 @@ class ApprovalService:
             canon = canonical_binding(binding)
         except BindingError as exc:
             raise ApprovalDenied("invalid_binding", str(exc)) from exc
-        if canon["kind"] != "recovery_action":
-            raise ApprovalDenied("kind_not_available", canon["kind"])
+        catalogue = DATABASE_UPDATE_ACTIONS if canon["kind"] == DATABASE_UPDATE_KIND else ACTIONS
+        if canon["action_type"] not in catalogue:
+            raise ApprovalDenied("kind_action_mismatch", canon["kind"])
+        if canon["kind"] == DATABASE_UPDATE_KIND and not _database_update_binding_matches(canon, action):
+            raise ApprovalDenied("binding_action_mismatch")
         if canon["action_type"] != action.action_type or canonical_json(canon["parameters"]) != canonical_json(dict(action.parameters)):
             raise ApprovalDenied("binding_action_mismatch")
         if canon["evidence_set_digest"] != evidence_digest(tuple(evidence_meta)):
@@ -516,10 +534,10 @@ class ApprovalService:
         refs = tuple(evidence_refs)
         if len(refs) > 20 or not all(isinstance(r, str) and _REF_RE.match(r) for r in refs):
             raise ApprovalDenied("invalid_evidence_refs")
-        spec = ACTIONS.get(action.action_type)
+        spec = _spec(action.action_type)
         if spec is None:
             raise ApprovalDenied("unknown_action")
-        again = validate_action(action.action_type, action.parameters)  # defence in depth: never trust the caller's object
+        again = _validate(action.action_type, action.parameters)  # defence in depth: never trust the caller's object
         if again != action:
             raise ApprovalDenied("action_not_normalised")
         if not isinstance(report_status, str) or not _ID_RE.match(report_status):
@@ -569,7 +587,7 @@ class ApprovalService:
         if identity.subject.startswith(POLICY_PRINCIPAL_PREFIX) or has_reserved_prefix(identity.subject):  # never a policy, agent or service principal
             self._note_attempt(record, "not_permitted", identity.subject)
             raise ApprovalDenied("not_permitted")
-        spec = ACTIONS.get(record.action_type)
+        spec = _spec(record.action_type)
         if spec is None or not is_permitted(identity.roles, spec.permission):
             self._note_attempt(record, "not_permitted", identity.subject)
             raise ApprovalDenied("not_permitted")
@@ -671,6 +689,10 @@ class ApprovalService:
             raise ApprovalDenied("not_found")
         if not decision.allowed or decision.risk != "low":
             raise ApprovalDenied("policy_does_not_allow")
+        # The policy principal authorises existing recovery actions only (risk-policy-v1). A database update has no
+        # automatic authorisation in policy set PSET-000001, whatever decision object a caller passes in.
+        if record.action_type not in ACTIONS or self.store.get_binding_v2(request_id) is not None:
+            raise ApprovalDenied("policy_does_not_allow")
         if self.policy_checker is None or not self.policy_checker(record):
             raise ApprovalDenied("policy_does_not_allow")
         if record.binding_digest != record.recomputed_digest():
@@ -740,7 +762,7 @@ class ApprovalService:
             raise ApprovalDenied("unauthenticated")
         who = normalise_subject(identity.subject)
         own = who in {normalise_subject(record.requested_by), normalise_subject(bound.on_behalf_of)} - {""}
-        spec = ACTIONS.get(record.action_type)
+        spec = _spec(record.action_type)
         if who.startswith(("policy:", "service:")) or not (own or (
                 not has_reserved_prefix(identity.subject) and spec is not None and is_permitted(identity.roles, spec.permission))):
             self._note_attempt(record, "not_permitted", identity.subject)
@@ -760,6 +782,28 @@ class ApprovalService:
                                                  "decision_reason": record.decision_reason}, "status = ?", (CANCELLED,))
             raise ApprovalDenied("ledger_error", type(exc).__name__) from exc
         return self.store.get(request_id)  # type: ignore[return-value]
+
+    def expire_if_due(self, request_id: str) -> bool:
+        """Mark a v2 request ``expired`` once it is past ``expires_at`` (Phase 6 AP-08), so expiry is visible and final.
+        The time-of-use checks stay authoritative; this only records what is already true. v1 recovery approvals are left
+        to their existing lazy handling (D14). Never touches a request that has an execution claim. The change stands only
+        if the ledger records it."""
+        record = self.store.get(request_id) if isinstance(request_id, str) and _REQ_RE.match(request_id) else None
+        if record is None or record.status not in (PENDING, APPROVED) or self.store.get_binding_v2(request_id) is None:
+            return False
+        now = _ts(self.clock())
+        if now < record.expires_at or self.store.claim_state(request_id) is not None:
+            return False
+        if not self.store.update_where(request_id, {"status": EXPIRED}, "status = ? AND expires_at <= ? AND consumed_at IS NULL",
+                                       (record.status, now)):
+            return False
+        try:
+            self.recorder.monitor(decision_id=request_id, drift=False, caused_by=record.ledger_request_entry,
+                                  outcome="approval_expired", request_id=request_id, previous_status=record.status)
+        except GovernanceLedgerError:
+            self.store.update_where(request_id, {"status": record.status}, "status = ?", (EXPIRED,))
+            raise
+        return True
 
     # -- verification (read-only) ----------------------------------------------------------------------
     def check(self, request_id: str) -> ApprovalCheck:
@@ -798,7 +842,7 @@ class ApprovalService:
             return ApprovalCheck("invalid", "seal_invalid", record)
         if not record.ledger_decision_entry:
             return ApprovalCheck("invalid", "decision_not_recorded", record)
-        spec = ACTIONS[record.action_type]
+        spec = _spec(record.action_type)
         if record.decided_by.startswith(POLICY_PRINCIPAL_PREFIX):
             if record.decided_by != POLICY_PRINCIPAL or self.policy_checker is None or not self.policy_checker(record):
                 return ApprovalCheck("invalid", "policy_no_longer_permits", record)
@@ -869,7 +913,21 @@ class ApprovalService:
 def validate_action_safely(record: ApprovalRecord) -> ValidatedAction | None:
     """Re-validate the stored action against the current allowlist and schemas (None if no longer acceptable)."""
     try:
-        action = validate_action(record.action_type, record.parameters)
+        action = _validate(record.action_type, record.parameters)
     except ActionRejected:
         return None
     return action if action.target == record.target else None
+
+
+def _database_update_binding_matches(canon: Mapping[str, Any], action: ValidatedAction) -> bool:
+    """A database-update binding's target and scope must say exactly what the typed parameters say (defence in depth: the
+    Gateway builds both from one validated proposal, so a mismatch is a wiring fault or tampering)."""
+    p = action.parameters
+    try:
+        return (canon["target"]["database"] == p["database"] and canon["target"]["schema"] == p["db_schema"]
+                and canon["target"]["table"] == p["table"] and canon["environment"]["id"] == p["environment_id"]
+                and canon["scope"]["key_columns"] == [p["key_column"]]
+                and canon["scope"]["permitted_fields"] == sorted(p["new_values"])
+                and sorted(map(str, canon["scope"]["key_values"])) == sorted(map(str, p["key_values"])))
+    except (KeyError, TypeError):
+        return False

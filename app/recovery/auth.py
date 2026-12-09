@@ -46,7 +46,9 @@ def approve_permission(action_type: str) -> str:
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ROLE_APPROVER: frozenset({approve_permission("rerun_pipeline")}),
-    ROLE_ADMIN: frozenset({approve_permission("rerun_pipeline"), approve_permission("remove_injected_condition")}),
+    # apply_database_update (D17, milestone 7.4): recovery_admin only. Never recovery_approver, never a policy principal.
+    ROLE_ADMIN: frozenset({approve_permission("rerun_pipeline"), approve_permission("remove_injected_condition"),
+                           approve_permission("apply_database_update")}),
     ROLE_AUTHORITY: frozenset({PERM_RE_ENABLE}),
     ROLE_VIEWER: frozenset(),
     ROLE_API_READER: frozenset(),

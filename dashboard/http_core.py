@@ -98,11 +98,15 @@ class HttpCore:
             raise ValueError("path is not permitted for this client")
 
     def request(self, method: str, path: str, *, params: dict[str, Any] | None = None, json: Any = None,
-                token: str | None = None) -> Result:
+                token: str | None = None, headers: dict[str, str] | None = None) -> Result:
+        """``headers`` adds request headers (the API's ``Idempotency-Key`` for state-changing v2 routes). Authorization
+        and Accept are set here and cannot be overridden by a caller."""
         method = method.upper()
         self._check(method, path)
         use_token = token if token is not None else self._token
-        headers = {"Accept": "application/json"}
+        extra_headers = {str(k): str(v) for k, v in (headers or {}).items()
+                         if str(k).lower() not in ("authorization", "accept")}
+        headers = {"Accept": "application/json", **extra_headers}
         if use_token:
             headers["Authorization"] = f"Bearer {use_token}"
         clean = {k: v for k, v in (params or {}).items() if v is not None and v != ""}

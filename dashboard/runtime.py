@@ -31,6 +31,17 @@ def _ledger_from_env():
     return from_environment()
 
 
+@st.cache_resource(show_spinner=False)
+def _platform_from_env():
+    from dashboard.platform_client import from_environment
+
+    return from_environment()
+
+
+def platform_client():
+    return _overrides["platform"] if "platform" in _overrides else _platform_from_env()
+
+
 def ops_client():
     return _overrides["ops"] if "ops" in _overrides else _ops_from_env()
 

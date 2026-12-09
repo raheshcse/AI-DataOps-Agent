@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VSL Governed DataOps - design system preview</title>
+<style id="vsl-light">
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+:root { --vsl-bg:#F5F7FF;--vsl-sidebar:#FFFFFF;--vsl-card:#FFFFFF;--vsl-elevated:#EEF2FF;--vsl-text:#172554;--vsl-text-muted:#5F6E85;--vsl-text-inverse:#FFFFFF;--vsl-border:#E2E8F0;--vsl-border-strong:#CBD5E1;--vsl-link:#315CFF;--vsl-primary:#315CFF;--vsl-primary-hover:#2347D6;--vsl-primary-soft:#E7EDFF;--vsl-primary-on-soft:#1E3FBF;--vsl-cyan:#00C2FF;--vsl-cyan-soft:#DFF6FF;--vsl-cyan-on-soft:#0A6A8A;--vsl-violet:#925CFF;--vsl-violet-soft:#F0E9FF;--vsl-violet-on-soft:#5B21B6;--vsl-success:#0E9F6E;--vsl-success-soft:#DEF7EC;--vsl-success-on-soft:#03543F;--vsl-warning:#D97706;--vsl-warning-soft:#FEF3C7;--vsl-warning-on-soft:#92400E;--vsl-danger:#DC2626;--vsl-danger-soft:#FEE2E2;--vsl-danger-on-soft:#991B1B;--vsl-info:#0284C7;--vsl-info-soft:#E0F2FE;--vsl-info-on-soft:#075985;--vsl-neutral-soft:#EEF2F7;--vsl-neutral-on-soft:#475569;--vsl-shadow:0 1px 2px rgba(23,37,84,.06), 0 1px 3px rgba(23,37,84,.05);--vsl-shadow-lg:0 8px 24px rgba(23,37,84,.10);--vsl-hero-from:#2A4FE0;--vsl-hero-via:#4553E8;--vsl-hero-to:#7B3FE4;--vsl-hero-text:#FFFFFF;--vsl-focus:#00C2FF;--vsl-grid:#E8EDF8;--vsl-space-xs:0.25rem;--vsl-space-sm:0.5rem;--vsl-space-md:0.85rem;--vsl-space-lg:1.25rem;--vsl-space-xl:1.9rem;--vsl-radius-sm:8px;--vsl-radius-md:12px;--vsl-radius-lg:16px;--vsl-radius-pill:999px;--vsl-motion-fast:120ms cubic-bezier(.4,0,.2,1);--vsl-motion-base:200ms cubic-bezier(.4,0,.2,1);--vsl-font-sans:Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;--vsl-font-mono:"JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", "Liberation Mono", monospace; color-scheme: light; }
+
+/* ---------- Streamlit chrome ---------- */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+  background: var(--vsl-bg); color: var(--vsl-text); font-family: var(--vsl-font-sans);
+}
+[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stToolbar"] { right: .6rem; }
+.block-container { padding: 1.1rem 1.6rem 3rem; max-width: 1600px; }
+[data-testid="stSidebar"] { background: var(--vsl-sidebar); border-right: 1px solid var(--vsl-border); }
+[data-testid="stSidebar"] * { color: var(--vsl-text); }
+[data-testid="stSidebarContent"] { padding-top: 0; }
+[data-testid="stSidebarHeader"], [data-testid="stSidebarUserContent"] { padding-top: .4rem; }
+h1, h2, h3, h4 { font-family: var(--vsl-font-sans); color: var(--vsl-text); letter-spacing: -.01em; }
+code, pre, kbd, .vsl-mono { font-family: var(--vsl-font-mono); font-size: .86em; }
+a { color: var(--vsl-link); }
+hr { border-color: var(--vsl-border); }
+
+/* inputs, selects, tabs, expanders: follow the palette in both themes */
+[data-baseweb="input"] input, [data-baseweb="textarea"] textarea, [data-baseweb="select"] > div, .stTextInput input {
+  background: var(--vsl-card) !important; color: var(--vsl-text) !important;
+  border-color: var(--vsl-border) !important; border-radius: var(--vsl-radius-sm) !important;
+}
+[data-baseweb="popover"] li, [data-baseweb="menu"] { background: var(--vsl-card) !important; color: var(--vsl-text) !important; }
+.stTabs [data-baseweb="tab-list"] { gap: .35rem; border-bottom: 1px solid var(--vsl-border); }
+.stTabs [data-baseweb="tab"] { color: var(--vsl-text-muted); font-weight: 600; border-radius: var(--vsl-radius-sm) var(--vsl-radius-sm) 0 0; }
+.stTabs [aria-selected="true"] { color: var(--vsl-primary); background: var(--vsl-primary-soft); }
+[data-testid="stExpander"] { border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-md); background: var(--vsl-card); }
+[data-testid="stExpander"] summary { color: var(--vsl-text); }
+[data-testid="stDataFrame"], [data-testid="stTable"] { border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-md); }
+[data-testid="stMetric"] { background: var(--vsl-card); border: 1px solid var(--vsl-border);
+  border-radius: var(--vsl-radius-md); padding: .7rem .9rem; }
+[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; color: var(--vsl-text); }
+[data-testid="stMetricLabel"] p { color: var(--vsl-text-muted); }
+[data-testid="stNotification"], [data-testid="stAlert"] { border-radius: var(--vsl-radius-md); }
+
+/* buttons: primary = cobalt fill, secondary = outlined card */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
+  border-radius: var(--vsl-radius-sm); border: 1px solid var(--vsl-border); background: var(--vsl-card);
+  color: var(--vsl-text); font-weight: 600; transition: background var(--vsl-motion-fast), border-color var(--vsl-motion-fast);
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
+  border-color: var(--vsl-primary); color: var(--vsl-primary); background: var(--vsl-primary-soft);
+}
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {
+  background: var(--vsl-primary); border-color: var(--vsl-primary); color: var(--vsl-text-inverse);
+}
+.stButton > button[kind="primary"]:hover { background: var(--vsl-primary-hover); border-color: var(--vsl-primary-hover); color: var(--vsl-text-inverse); }
+
+/* visible focus everywhere (WCAG 2.2 focus appearance) */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+summary:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible, [data-baseweb="select"]:focus-within {
+  outline: 3px solid var(--vsl-focus) !important; outline-offset: 2px; border-radius: var(--vsl-radius-sm);
+}
+
+/* ---------- sidebar navigation ---------- */
+.vsl-brand { display: flex; align-items: center; gap: .65rem; padding: 1rem .25rem .9rem; }
+.vsl-brand-mark { width: 40px; height: 40px; border-radius: var(--vsl-radius-md); flex: 0 0 40px;
+  background: linear-gradient(135deg, var(--vsl-primary), var(--vsl-cyan)); color: var(--vsl-hero-text);
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.15rem;
+  box-shadow: var(--vsl-shadow); }
+.vsl-brand-name { font-weight: 700; font-size: .98rem; line-height: 1.15; color: var(--vsl-text); }
+.vsl-brand-name span { display: block; font-weight: 500; color: var(--vsl-text-muted); font-size: .86rem; }
+[data-testid="stSidebar"] .stButton > button {
+  width: 100%; justify-content: flex-start; gap: .6rem; background: transparent; border: 1px solid transparent;
+  color: var(--vsl-text-muted); font-weight: 600; padding: .5rem .7rem; text-align: left;
+}
+[data-testid="stSidebar"] .stButton > button:hover { background: var(--vsl-elevated); color: var(--vsl-text); border-color: transparent; }
+[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+  background: var(--vsl-primary-soft); color: var(--vsl-primary-on-soft); border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--vsl-primary);
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover { background: var(--vsl-primary-soft); color: var(--vsl-primary-on-soft); }
+.vsl-nav-group { color: var(--vsl-text-muted); font-size: .72rem; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; margin: .9rem 0 .25rem .7rem; }
+.vsl-sidebar-foot { margin-top: 1.2rem; padding: .9rem .8rem; border-radius: var(--vsl-radius-md);
+  background: linear-gradient(160deg, var(--vsl-primary-soft), var(--vsl-violet-soft)); }
+.vsl-sidebar-foot strong { display: block; font-size: .86rem; color: var(--vsl-text); }
+.vsl-sidebar-foot span { font-size: .76rem; color: var(--vsl-text-muted); }
+
+/* ---------- top bar ---------- */
+.vsl-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  margin-bottom: 1rem; }
+.vsl-crumbs { font-size: .78rem; color: var(--vsl-text-muted); margin-bottom: .15rem; }
+.vsl-crumbs b { color: var(--vsl-text); font-weight: 600; }
+.vsl-title { font-size: 1.65rem; font-weight: 700; margin: 0; line-height: 1.2; }
+.vsl-subtitle { color: var(--vsl-text-muted); margin: .2rem 0 0; font-size: .92rem; max-width: 80ch; }
+.vsl-user { display: flex; align-items: center; gap: .6rem; padding: .35rem .75rem .35rem .4rem;
+  border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-pill); background: var(--vsl-card); }
+.vsl-avatar { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--vsl-primary), var(--vsl-violet)); color: var(--vsl-hero-text);
+  font-weight: 700; font-size: .82rem; }
+.vsl-user-name { font-size: .84rem; font-weight: 600; line-height: 1.1; }
+.vsl-user-role { font-size: .74rem; color: var(--vsl-text-muted); }
+
+/* ---------- hero ---------- */
+.vsl-hero { position: relative; overflow: hidden; border-radius: var(--vsl-radius-lg); padding: 1.35rem 1.6rem;
+  background: linear-gradient(110deg, var(--vsl-hero-from), var(--vsl-hero-via) 48%, var(--vsl-hero-to));
+  color: var(--vsl-hero-text); box-shadow: var(--vsl-shadow-lg); margin-bottom: 1.1rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; flex-wrap: wrap; }
+.vsl-hero::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(120% 90% at 85% 15%, rgba(255,255,255,.18), transparent 60%); pointer-events: none; }
+.vsl-hero h2 { color: var(--vsl-hero-text); margin: 0; font-size: 1.5rem; font-weight: 700; }
+.vsl-hero p { margin: .25rem 0 0; color: var(--vsl-hero-text); opacity: .92; font-size: .92rem; }
+.vsl-hero-facts { display: grid; gap: .3rem; position: relative; z-index: 1; }
+.vsl-hero-fact { display: flex; align-items: center; gap: .5rem; font-size: .88rem; font-weight: 600; }
+.vsl-hero-tick { width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,.22);
+  display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; }
+
+/* ---------- cards ---------- */
+.vsl-card { background: var(--vsl-card); border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-lg);
+  padding: 1rem 1.1rem; box-shadow: var(--vsl-shadow); height: 100%; }
+.vsl-card h3 { margin: 0 0 .15rem; font-size: 1rem; font-weight: 700; }
+.vsl-card-note { color: var(--vsl-text-muted); font-size: .8rem; margin: 0 0 .6rem; }
+.vsl-kpi { display: flex; gap: .8rem; align-items: flex-start; border-left: 4px solid var(--vsl-tone, var(--vsl-primary)); }
+.vsl-kpi-icon { width: 42px; height: 42px; flex: 0 0 42px; border-radius: var(--vsl-radius-md);
+  display: flex; align-items: center; justify-content: center; font-size: 1.2rem;
+  background: var(--vsl-tone-soft, var(--vsl-primary-soft)); color: var(--vsl-tone-on-soft, var(--vsl-primary-on-soft)); }
+.vsl-kpi-label { color: var(--vsl-text-muted); font-size: .84rem; font-weight: 600; }
+.vsl-kpi-value { font-size: 1.72rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vsl-kpi-foot { font-size: .78rem; color: var(--vsl-text-muted); margin-top: .1rem; }
+
+/* ---------- lifecycle ---------- */
+.vsl-flow { display: flex; align-items: stretch; gap: .35rem; flex-wrap: wrap; }
+.vsl-stage { flex: 1 1 110px; min-width: 104px; border-radius: var(--vsl-radius-md); padding: .7rem .5rem;
+  text-align: center; background: var(--vsl-tone-soft); border: 1px solid var(--vsl-border); }
+.vsl-stage-icon { font-size: 1.1rem; color: var(--vsl-tone-on-soft); }
+.vsl-stage-name { font-size: .8rem; font-weight: 600; color: var(--vsl-text-muted); margin-top: .1rem; }
+.vsl-stage-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.vsl-flow-arrow { align-self: center; color: var(--vsl-text-muted); font-size: 1rem; }
+
+/* ---------- badges, tables, timeline ---------- */
+.vsl-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .1rem .55rem; border-radius: var(--vsl-radius-pill);
+  font-size: .78rem; font-weight: 600; background: var(--vsl-tone-soft); color: var(--vsl-tone-on-soft);
+  border: 1px solid transparent; white-space: nowrap; }
+.vsl-table-wrap { overflow-x: auto; }
+table.vsl-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+table.vsl-table th { text-align: left; font-weight: 600; color: var(--vsl-text-muted); background: var(--vsl-elevated);
+  padding: .5rem .6rem; white-space: nowrap; position: sticky; top: 0; }
+table.vsl-table td { padding: .5rem .6rem; border-top: 1px solid var(--vsl-border); vertical-align: middle; }
+table.vsl-table tbody tr:hover td { background: var(--vsl-elevated); }
+table.vsl-table td.vsl-id { font-family: var(--vsl-font-mono); color: var(--vsl-link); font-size: .8rem; }
+table.vsl-table td.vsl-num { text-align: right; font-variant-numeric: tabular-nums; }
+.vsl-timeline { list-style: none; margin: 0; padding: 0; }
+.vsl-timeline li { display: flex; gap: .65rem; padding: .5rem 0; border-top: 1px solid var(--vsl-border); }
+.vsl-timeline li:first-child { border-top: 0; }
+.vsl-dot { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; background: var(--vsl-tone-soft); color: var(--vsl-tone-on-soft); font-size: .8rem; }
+.vsl-tl-title { font-size: .86rem; font-weight: 600; }
+.vsl-tl-time { font-size: .76rem; color: var(--vsl-text-muted); }
+.vsl-kv { display: grid; grid-template-columns: minmax(130px, max-content) 1fr; gap: .3rem .9rem; font-size: .86rem; }
+.vsl-kv dt { color: var(--vsl-text-muted); }
+.vsl-kv dd { margin: 0; font-family: var(--vsl-font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+
+/* ---------- states ---------- */
+.vsl-state { border-radius: var(--vsl-radius-md); padding: .85rem 1rem; margin: .5rem 0; border: 1px solid var(--vsl-border);
+  background: var(--vsl-card); }
+.vsl-state strong { display: block; margin-bottom: .15rem; }
+.vsl-state p { margin: 0; color: var(--vsl-text-muted); font-size: .86rem; }
+.vsl-state-empty { border-style: dashed; text-align: center; }
+.vsl-state-unavailable { border-left: 4px solid var(--vsl-warning);
+  background: repeating-linear-gradient(135deg, var(--vsl-card) 0 10px, var(--vsl-elevated) 10px 12px); }
+.vsl-state-error { border-left: 4px solid var(--vsl-danger); }
+.vsl-state-demo { border-left: 4px solid var(--vsl-violet); background: var(--vsl-violet-soft); }
+.vsl-state-demo p { color: var(--vsl-violet-on-soft); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) { .block-container { padding-left: 1rem; padding-right: 1rem; }
+  .vsl-hero { padding: 1.1rem; } .vsl-title { font-size: 1.4rem; } }
+@media (max-width: 760px) { .vsl-topbar { flex-direction: column; align-items: stretch; }
+  .vsl-kpi-value { font-size: 1.45rem; } .vsl-hero h2 { font-size: 1.25rem; }
+  .vsl-stage { flex-basis: 45%; } .vsl-flow-arrow { display: none; }
+  .vsl-kv { grid-template-columns: 1fr; } .vsl-user-name, .vsl-user-role { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media print { [data-testid="stSidebar"] { display: none; } .vsl-card { box-shadow: none; } }
+
+body {margin:0; padding:1.5rem clamp(1rem,4vw,3rem); background:var(--vsl-bg); color:var(--vsl-text);
+  font-family:var(--vsl-font-sans);}
+section {margin:1.6rem 0;}
+h2 {font-size:1.05rem; text-transform:uppercase; letter-spacing:.08em; color:var(--vsl-text-muted); margin:0 0 .6rem;}
+.pv-row {display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:.7rem;}
+.pv-btn {margin-top:.6rem; background:var(--vsl-primary); color:var(--vsl-text-inverse); border:0;
+  border-radius:var(--vsl-radius-sm); padding:.5rem .9rem; font-weight:600; cursor:pointer; font-family:inherit;}
+.pv-btn:focus-visible {outline:3px solid var(--vsl-focus); outline-offset:2px;}
+.sw-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:.6rem;}
+.sw {margin:0; background:var(--vsl-card); border:1px solid var(--vsl-border); border-radius:var(--vsl-radius-md);
+  overflow:hidden;}
+.sw span {display:block; height:48px;}
+.sw figcaption {padding:.4rem .5rem; font-size:.74rem; color:var(--vsl-text-muted);}
+.vsl-card + .vsl-card {margin-top:.6rem;}
+</style>
+<style id="vsl-dark" media="not all">
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+:root { --vsl-bg:#090F20;--vsl-sidebar:#101A32;--vsl-card:#151F38;--vsl-elevated:#1D2A49;--vsl-text:#F8FAFC;--vsl-text-muted:#A5B4CF;--vsl-text-inverse:#0B1222;--vsl-border:#2B3B5C;--vsl-border-strong:#3A4D73;--vsl-link:#93B0FF;--vsl-primary:#5278FF;--vsl-primary-hover:#7190FF;--vsl-primary-soft:#1B2B55;--vsl-primary-on-soft:#A9BEFF;--vsl-cyan:#24CFFF;--vsl-cyan-soft:#0E3245;--vsl-cyan-on-soft:#7FE2FF;--vsl-violet:#A78BFA;--vsl-violet-soft:#2A2350;--vsl-violet-on-soft:#CDB8FF;--vsl-success:#34D399;--vsl-success-soft:#0D3B2E;--vsl-success-on-soft:#6EE7B7;--vsl-warning:#FBBF24;--vsl-warning-soft:#3F2D0B;--vsl-warning-on-soft:#FCD34D;--vsl-danger:#F87171;--vsl-danger-soft:#45191C;--vsl-danger-on-soft:#FCA5A5;--vsl-info:#38BDF8;--vsl-info-soft:#0C3148;--vsl-info-on-soft:#7DD3FC;--vsl-neutral-soft:#1E2A45;--vsl-neutral-on-soft:#C3CFE3;--vsl-shadow:0 1px 2px rgba(0,0,0,.4);--vsl-shadow-lg:0 10px 30px rgba(0,0,0,.45);--vsl-hero-from:#2447D6;--vsl-hero-via:#3E4FE0;--vsl-hero-to:#6D3FD6;--vsl-hero-text:#FFFFFF;--vsl-focus:#24CFFF;--vsl-grid:#24324F;--vsl-space-xs:0.25rem;--vsl-space-sm:0.5rem;--vsl-space-md:0.85rem;--vsl-space-lg:1.25rem;--vsl-space-xl:1.9rem;--vsl-radius-sm:8px;--vsl-radius-md:12px;--vsl-radius-lg:16px;--vsl-radius-pill:999px;--vsl-motion-fast:120ms cubic-bezier(.4,0,.2,1);--vsl-motion-base:200ms cubic-bezier(.4,0,.2,1);--vsl-font-sans:Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;--vsl-font-mono:"JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", "Liberation Mono", monospace; color-scheme: dark; }
+
+/* ---------- Streamlit chrome ---------- */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+  background: var(--vsl-bg); color: var(--vsl-text); font-family: var(--vsl-font-sans);
+}
+[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stToolbar"] { right: .6rem; }
+.block-container { padding: 1.1rem 1.6rem 3rem; max-width: 1600px; }
+[data-testid="stSidebar"] { background: var(--vsl-sidebar); border-right: 1px solid var(--vsl-border); }
+[data-testid="stSidebar"] * { color: var(--vsl-text); }
+[data-testid="stSidebarContent"] { padding-top: 0; }
+[data-testid="stSidebarHeader"], [data-testid="stSidebarUserContent"] { padding-top: .4rem; }
+h1, h2, h3, h4 { font-family: var(--vsl-font-sans); color: var(--vsl-text); letter-spacing: -.01em; }
+code, pre, kbd, .vsl-mono { font-family: var(--vsl-font-mono); font-size: .86em; }
+a { color: var(--vsl-link); }
+hr { border-color: var(--vsl-border); }
+
+/* inputs, selects, tabs, expanders: follow the palette in both themes */
+[data-baseweb="input"] input, [data-baseweb="textarea"] textarea, [data-baseweb="select"] > div, .stTextInput input {
+  background: var(--vsl-card) !important; color: var(--vsl-text) !important;
+  border-color: var(--vsl-border) !important; border-radius: var(--vsl-radius-sm) !important;
+}
+[data-baseweb="popover"] li, [data-baseweb="menu"] { background: var(--vsl-card) !important; color: var(--vsl-text) !important; }
+.stTabs [data-baseweb="tab-list"] { gap: .35rem; border-bottom: 1px solid var(--vsl-border); }
+.stTabs [data-baseweb="tab"] { color: var(--vsl-text-muted); font-weight: 600; border-radius: var(--vsl-radius-sm) var(--vsl-radius-sm) 0 0; }
+.stTabs [aria-selected="true"] { color: var(--vsl-primary); background: var(--vsl-primary-soft); }
+[data-testid="stExpander"] { border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-md); background: var(--vsl-card); }
+[data-testid="stExpander"] summary { color: var(--vsl-text); }
+[data-testid="stDataFrame"], [data-testid="stTable"] { border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-md); }
+[data-testid="stMetric"] { background: var(--vsl-card); border: 1px solid var(--vsl-border);
+  border-radius: var(--vsl-radius-md); padding: .7rem .9rem; }
+[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; color: var(--vsl-text); }
+[data-testid="stMetricLabel"] p { color: var(--vsl-text-muted); }
+[data-testid="stNotification"], [data-testid="stAlert"] { border-radius: var(--vsl-radius-md); }
+
+/* buttons: primary = cobalt fill, secondary = outlined card */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
+  border-radius: var(--vsl-radius-sm); border: 1px solid var(--vsl-border); background: var(--vsl-card);
+  color: var(--vsl-text); font-weight: 600; transition: background var(--vsl-motion-fast), border-color var(--vsl-motion-fast);
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
+  border-color: var(--vsl-primary); color: var(--vsl-primary); background: var(--vsl-primary-soft);
+}
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {
+  background: var(--vsl-primary); border-color: var(--vsl-primary); color: var(--vsl-text-inverse);
+}
+.stButton > button[kind="primary"]:hover { background: var(--vsl-primary-hover); border-color: var(--vsl-primary-hover); color: var(--vsl-text-inverse); }
+
+/* visible focus everywhere (WCAG 2.2 focus appearance) */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+summary:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible, [data-baseweb="select"]:focus-within {
+  outline: 3px solid var(--vsl-focus) !important; outline-offset: 2px; border-radius: var(--vsl-radius-sm);
+}
+
+/* ---------- sidebar navigation ---------- */
+.vsl-brand { display: flex; align-items: center; gap: .65rem; padding: 1rem .25rem .9rem; }
+.vsl-brand-mark { width: 40px; height: 40px; border-radius: var(--vsl-radius-md); flex: 0 0 40px;
+  background: linear-gradient(135deg, var(--vsl-primary), var(--vsl-cyan)); color: var(--vsl-hero-text);
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.15rem;
+  box-shadow: var(--vsl-shadow); }
+.vsl-brand-name { font-weight: 700; font-size: .98rem; line-height: 1.15; color: var(--vsl-text); }
+.vsl-brand-name span { display: block; font-weight: 500; color: var(--vsl-text-muted); font-size: .86rem; }
+[data-testid="stSidebar"] .stButton > button {
+  width: 100%; justify-content: flex-start; gap: .6rem; background: transparent; border: 1px solid transparent;
+  color: var(--vsl-text-muted); font-weight: 600; padding: .5rem .7rem; text-align: left;
+}
+[data-testid="stSidebar"] .stButton > button:hover { background: var(--vsl-elevated); color: var(--vsl-text); border-color: transparent; }
+[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+  background: var(--vsl-primary-soft); color: var(--vsl-primary-on-soft); border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--vsl-primary);
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover { background: var(--vsl-primary-soft); color: var(--vsl-primary-on-soft); }
+.vsl-nav-group { color: var(--vsl-text-muted); font-size: .72rem; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; margin: .9rem 0 .25rem .7rem; }
+.vsl-sidebar-foot { margin-top: 1.2rem; padding: .9rem .8rem; border-radius: var(--vsl-radius-md);
+  background: linear-gradient(160deg, var(--vsl-primary-soft), var(--vsl-violet-soft)); }
+.vsl-sidebar-foot strong { display: block; font-size: .86rem; color: var(--vsl-text); }
+.vsl-sidebar-foot span { font-size: .76rem; color: var(--vsl-text-muted); }
+
+/* ---------- top bar ---------- */
+.vsl-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  margin-bottom: 1rem; }
+.vsl-crumbs { font-size: .78rem; color: var(--vsl-text-muted); margin-bottom: .15rem; }
+.vsl-crumbs b { color: var(--vsl-text); font-weight: 600; }
+.vsl-title { font-size: 1.65rem; font-weight: 700; margin: 0; line-height: 1.2; }
+.vsl-subtitle { color: var(--vsl-text-muted); margin: .2rem 0 0; font-size: .92rem; max-width: 80ch; }
+.vsl-user { display: flex; align-items: center; gap: .6rem; padding: .35rem .75rem .35rem .4rem;
+  border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-pill); background: var(--vsl-card); }
+.vsl-avatar { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--vsl-primary), var(--vsl-violet)); color: var(--vsl-hero-text);
+  font-weight: 700; font-size: .82rem; }
+.vsl-user-name { font-size: .84rem; font-weight: 600; line-height: 1.1; }
+.vsl-user-role { font-size: .74rem; color: var(--vsl-text-muted); }
+
+/* ---------- hero ---------- */
+.vsl-hero { position: relative; overflow: hidden; border-radius: var(--vsl-radius-lg); padding: 1.35rem 1.6rem;
+  background: linear-gradient(110deg, var(--vsl-hero-from), var(--vsl-hero-via) 48%, var(--vsl-hero-to));
+  color: var(--vsl-hero-text); box-shadow: var(--vsl-shadow-lg); margin-bottom: 1.1rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; flex-wrap: wrap; }
+.vsl-hero::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(120% 90% at 85% 15%, rgba(255,255,255,.18), transparent 60%); pointer-events: none; }
+.vsl-hero h2 { color: var(--vsl-hero-text); margin: 0; font-size: 1.5rem; font-weight: 700; }
+.vsl-hero p { margin: .25rem 0 0; color: var(--vsl-hero-text); opacity: .92; font-size: .92rem; }
+.vsl-hero-facts { display: grid; gap: .3rem; position: relative; z-index: 1; }
+.vsl-hero-fact { display: flex; align-items: center; gap: .5rem; font-size: .88rem; font-weight: 600; }
+.vsl-hero-tick { width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,.22);
+  display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; }
+
+/* ---------- cards ---------- */
+.vsl-card { background: var(--vsl-card); border: 1px solid var(--vsl-border); border-radius: var(--vsl-radius-lg);
+  padding: 1rem 1.1rem; box-shadow: var(--vsl-shadow); height: 100%; }
+.vsl-card h3 { margin: 0 0 .15rem; font-size: 1rem; font-weight: 700; }
+.vsl-card-note { color: var(--vsl-text-muted); font-size: .8rem; margin: 0 0 .6rem; }
+.vsl-kpi { display: flex; gap: .8rem; align-items: flex-start; border-left: 4px solid var(--vsl-tone, var(--vsl-primary)); }
+.vsl-kpi-icon { width: 42px; height: 42px; flex: 0 0 42px; border-radius: var(--vsl-radius-md);
+  display: flex; align-items: center; justify-content: center; font-size: 1.2rem;
+  background: var(--vsl-tone-soft, var(--vsl-primary-soft)); color: var(--vsl-tone-on-soft, var(--vsl-primary-on-soft)); }
+.vsl-kpi-label { color: var(--vsl-text-muted); font-size: .84rem; font-weight: 600; }
+.vsl-kpi-value { font-size: 1.72rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vsl-kpi-foot { font-size: .78rem; color: var(--vsl-text-muted); margin-top: .1rem; }
+
+/* ---------- lifecycle ---------- */
+.vsl-flow { display: flex; align-items: stretch; gap: .35rem; flex-wrap: wrap; }
+.vsl-stage { flex: 1 1 110px; min-width: 104px; border-radius: var(--vsl-radius-md); padding: .7rem .5rem;
+  text-align: center; background: var(--vsl-tone-soft); border: 1px solid var(--vsl-border); }
+.vsl-stage-icon { font-size: 1.1rem; color: var(--vsl-tone-on-soft); }
+.vsl-stage-name { font-size: .8rem; font-weight: 600; color: var(--vsl-text-muted); margin-top: .1rem; }
+.vsl-stage-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.vsl-flow-arrow { align-self: center; color: var(--vsl-text-muted); font-size: 1rem; }
+
+/* ---------- badges, tables, timeline ---------- */
+.vsl-badge { display: inline-flex; align-items: center; gap: .3rem; padding: .1rem .55rem; border-radius: var(--vsl-radius-pill);
+  font-size: .78rem; font-weight: 600; background: var(--vsl-tone-soft); color: var(--vsl-tone-on-soft);
+  border: 1px solid transparent; white-space: nowrap; }
+.vsl-table-wrap { overflow-x: auto; }
+table.vsl-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+table.vsl-table th { text-align: left; font-weight: 600; color: var(--vsl-text-muted); background: var(--vsl-elevated);
+  padding: .5rem .6rem; white-space: nowrap; position: sticky; top: 0; }
+table.vsl-table td { padding: .5rem .6rem; border-top: 1px solid var(--vsl-border); vertical-align: middle; }
+table.vsl-table tbody tr:hover td { background: var(--vsl-elevated); }
+table.vsl-table td.vsl-id { font-family: var(--vsl-font-mono); color: var(--vsl-link); font-size: .8rem; }
+table.vsl-table td.vsl-num { text-align: right; font-variant-numeric: tabular-nums; }
+.vsl-timeline { list-style: none; margin: 0; padding: 0; }
+.vsl-timeline li { display: flex; gap: .65rem; padding: .5rem 0; border-top: 1px solid var(--vsl-border); }
+.vsl-timeline li:first-child { border-top: 0; }
+.vsl-dot { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; background: var(--vsl-tone-soft); color: var(--vsl-tone-on-soft); font-size: .8rem; }
+.vsl-tl-title { font-size: .86rem; font-weight: 600; }
+.vsl-tl-time { font-size: .76rem; color: var(--vsl-text-muted); }
+.vsl-kv { display: grid; grid-template-columns: minmax(130px, max-content) 1fr; gap: .3rem .9rem; font-size: .86rem; }
+.vsl-kv dt { color: var(--vsl-text-muted); }
+.vsl-kv dd { margin: 0; font-family: var(--vsl-font-mono); font-size: .82rem; overflow-wrap: anywhere; }
+
+/* ---------- states ---------- */
+.vsl-state { border-radius: var(--vsl-radius-md); padding: .85rem 1rem; margin: .5rem 0; border: 1px solid var(--vsl-border);
+  background: var(--vsl-card); }
+.vsl-state strong { display: block; margin-bottom: .15rem; }
+.vsl-state p { margin: 0; color: var(--vsl-text-muted); font-size: .86rem; }
+.vsl-state-empty { border-style: dashed; text-align: center; }
+.vsl-state-unavailable { border-left: 4px solid var(--vsl-warning);
+  background: repeating-linear-gradient(135deg, var(--vsl-card) 0 10px, var(--vsl-elevated) 10px 12px); }
+.vsl-state-error { border-left: 4px solid var(--vsl-danger); }
+.vsl-state-demo { border-left: 4px solid var(--vsl-violet); background: var(--vsl-violet-soft); }
+.vsl-state-demo p { color: var(--vsl-violet-on-soft); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) { .block-container { padding-left: 1rem; padding-right: 1rem; }
+  .vsl-hero { padding: 1.1rem; } .vsl-title { font-size: 1.4rem; } }
+@media (max-width: 760px) { .vsl-topbar { flex-direction: column; align-items: stretch; }
+  .vsl-kpi-value { font-size: 1.45rem; } .vsl-hero h2 { font-size: 1.25rem; }
+  .vsl-stage { flex-basis: 45%; } .vsl-flow-arrow { display: none; }
+  .vsl-kv { grid-template-columns: 1fr; } .vsl-user-name, .vsl-user-role { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media print { [data-testid="stSidebar"] { display: none; } .vsl-card { box-shadow: none; } }
+
+body {margin:0; padding:1.5rem clamp(1rem,4vw,3rem); background:var(--vsl-bg); color:var(--vsl-text);
+  font-family:var(--vsl-font-sans);}
+section {margin:1.6rem 0;}
+h2 {font-size:1.05rem; text-transform:uppercase; letter-spacing:.08em; color:var(--vsl-text-muted); margin:0 0 .6rem;}
+.pv-row {display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:.7rem;}
+.pv-btn {margin-top:.6rem; background:var(--vsl-primary); color:var(--vsl-text-inverse); border:0;
+  border-radius:var(--vsl-radius-sm); padding:.5rem .9rem; font-weight:600; cursor:pointer; font-family:inherit;}
+.pv-btn:focus-visible {outline:3px solid var(--vsl-focus); outline-offset:2px;}
+.sw-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:.6rem;}
+.sw {margin:0; background:var(--vsl-card); border:1px solid var(--vsl-border); border-radius:var(--vsl-radius-md);
+  overflow:hidden;}
+.sw span {display:block; height:48px;}
+.sw figcaption {padding:.4rem .5rem; font-size:.74rem; color:var(--vsl-text-muted);}
+.vsl-card + .vsl-card {margin-top:.6rem;}
+</style>
+</head><body>
+<header class="vsl-card" style="margin-bottom:1rem">
+  <div class="vsl-topbar"><div><div class="vsl-crumbs">VSL Governed DataOps / Design / <b>Preview</b></div><h1 class="vsl-title">Design system preview</h1><p class="vsl-subtitle">Electric Cobalt - the tokens, components and contrast of the Phase 7.8 interface</p></div><div class="vsl-user"><span class="vsl-avatar" aria-hidden="true">VSL</span><span><span class="vsl-user-name">Style guide</span><br><span class="vsl-user-role">No backend</span></span></div></div>
+  <p class="vsl-card-note">Generated from <code>dashboard/tokens.py</code>, <code>dashboard/theme.py</code> and
+  <code>dashboard/components.py</code> by <code>python -m scripts.design_preview</code>. Every number on this page is
+  illustrative; the application itself never shows a figure it did not read from the API.</p>
+  <button id="toggle" class="pv-btn">Switch to dark</button>
+</header>
+
+<section class="vsl-hero"><div><h2>VSL Governed DataOps</h2><p>Enterprise DataOps · AI Agent Governance · Verifiable Execution</p></div><div class="vsl-hero-facts"><div class="vsl-hero-fact"><span class="vsl-hero-tick" aria-hidden="true">✓</span>VSL governance active · PSET-000001</div><div class="vsl-hero-fact"><span class="vsl-hero-tick" aria-hidden="true">✓</span>Execution boundary enforced · real writes disabled</div><div class="vsl-hero-fact"><span class="vsl-hero-tick" aria-hidden="true">✕</span>Independent verification blocked pending an approved verifier identity</div></div></section>
+
+<section><h2>KPI tiles</h2><div class="pv-row"><div class="vsl-card vsl-kpi" style="--vsl-tone:var(--vsl-cyan);--vsl-tone-soft:var(--vsl-cyan-soft);--vsl-tone-on-soft:var(--vsl-cyan-on-soft);"><div class="vsl-kpi-icon" aria-hidden="true">▣</div><div><div class="vsl-kpi-label">Data quality</div><div class="vsl-kpi-value">98.7%</div><div class="vsl-kpi-foot">Illustrative only - the app reads this from the API.</div></div></div><div class="vsl-card vsl-kpi" style="--vsl-tone:var(--vsl-violet);--vsl-tone-soft:var(--vsl-violet-soft);--vsl-tone-on-soft:var(--vsl-violet-on-soft);"><div class="vsl-kpi-icon" aria-hidden="true">◆</div><div><div class="vsl-kpi-label">Governance decisions</div><div class="vsl-kpi-value">4,392</div><div class="vsl-kpi-foot">Illustrative only.</div></div></div><div class="vsl-card vsl-kpi" style="--vsl-tone:var(--vsl-primary);--vsl-tone-soft:var(--vsl-primary-soft);--vsl-tone-on-soft:var(--vsl-primary-on-soft);"><div class="vsl-kpi-icon" aria-hidden="true">▶</div><div><div class="vsl-kpi-label">Executions</div><div class="vsl-kpi-value">4,337</div><div class="vsl-kpi-foot">Illustrative only.</div></div></div><div class="vsl-card vsl-kpi" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><div class="vsl-kpi-icon" aria-hidden="true">✓</div><div><div class="vsl-kpi-label">Verified operations</div><div class="vsl-kpi-value">4,321</div><div class="vsl-kpi-foot">Illustrative only.</div></div></div><div class="vsl-card vsl-kpi" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><div class="vsl-kpi-icon" aria-hidden="true">◔</div><div><div class="vsl-kpi-label">Pending approvals</div><div class="vsl-kpi-value">—</div><div class="vsl-kpi-foot">A value with no source renders as an em dash.</div></div></div></div></section>
+<section><h2>Operation lifecycle</h2><div class="vsl-card"><div class="vsl-flow"><div class="vsl-stage" style="--vsl-tone:var(--vsl-info);--vsl-tone-soft:var(--vsl-info-soft);--vsl-tone-on-soft:var(--vsl-info-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">▤</div><div class="vsl-stage-value">12</div><div class="vsl-stage-name">Proposed</div></div><div class="vsl-flow-arrow" aria-hidden="true">→</div><div class="vsl-stage" style="--vsl-tone:var(--vsl-violet);--vsl-tone-soft:var(--vsl-violet-soft);--vsl-tone-on-soft:var(--vsl-violet-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">⚙</div><div class="vsl-stage-value">3</div><div class="vsl-stage-name">Evaluating</div></div><div class="vsl-flow-arrow" aria-hidden="true">→</div><div class="vsl-stage" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">◔</div><div class="vsl-stage-value">2</div><div class="vsl-stage-name">Approval</div></div><div class="vsl-flow-arrow" aria-hidden="true">→</div><div class="vsl-stage" style="--vsl-tone:var(--vsl-cyan);--vsl-tone-soft:var(--vsl-cyan-soft);--vsl-tone-on-soft:var(--vsl-cyan-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">▶</div><div class="vsl-stage-value">1</div><div class="vsl-stage-name">Executing</div></div><div class="vsl-flow-arrow" aria-hidden="true">→</div><div class="vsl-stage" style="--vsl-tone:var(--vsl-violet);--vsl-tone-soft:var(--vsl-violet-soft);--vsl-tone-on-soft:var(--vsl-violet-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">◎</div><div class="vsl-stage-value">1</div><div class="vsl-stage-name">Verifying</div></div><div class="vsl-flow-arrow" aria-hidden="true">→</div><div class="vsl-stage" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><div class="vsl-stage-icon" aria-hidden="true">✓</div><div class="vsl-stage-value">9</div><div class="vsl-stage-name">Verified</div></div></div></div></section>
+<section><h2>Status badges</h2><div class="vsl-card"><p class="vsl-card-note">Glyph plus text, never colour alone. An
+unknown value stays neutral and keeps its own words.</p><span class="vsl-badge" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><span aria-hidden="true">✓</span>Succeeded</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><span aria-hidden="true">▲</span>Pending approval</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><span aria-hidden="true">▲</span>Uncertain</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>Blocked</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>Critical</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>Degraded</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-info);--vsl-tone-soft:var(--vsl-info-soft);--vsl-tone-on-soft:var(--vsl-info-on-soft);"><span aria-hidden="true">◌</span>Blocked by design</span> <span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Some new state</span></div></section>
+<section><h2>Table</h2><div class="vsl-card"><div class="vsl-table-wrap"><table class="vsl-table"><thead><tr><th scope="col">Operation</th><th scope="col">Risk</th><th scope="col">State</th><th scope="col">Execution</th><th scope="col">Verification</th><th scope="col">Created</th></tr></thead><tbody><tr><td><span class="vsl-mono" title="op-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">op-aaaaaaaaaaaaaa…</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><span aria-hidden="true">▲</span>Moderate</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><span aria-hidden="true">✓</span>Succeeded</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><span aria-hidden="true">✓</span>Committed</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);"><span aria-hidden="true">✓</span>Passed</span></td><td>2026-12-07 03:00:00 UTC</td></tr><tr><td><span class="vsl-mono" title="op-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">op-bbbbbbbbbbbbbb…</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>High</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><span aria-hidden="true">▲</span>Uncertain</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Unknown</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-warning);--vsl-tone-soft:var(--vsl-warning-soft);--vsl-tone-on-soft:var(--vsl-warning-on-soft);"><span aria-hidden="true">▲</span>Unavailable</span></td><td>2026-12-07 02:00:00 UTC</td></tr><tr><td><span class="vsl-mono" title="op-cccccccccccccccccccccccccccccccc">op-cccccccccccccc…</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>Critical</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-danger);--vsl-tone-soft:var(--vsl-danger-soft);--vsl-tone-on-soft:var(--vsl-danger-on-soft);"><span aria-hidden="true">✕</span>Blocked</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Not run</span></td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Not run</span></td><td>2026-12-07 01:00:00 UTC</td></tr></tbody></table></div></div></section>
+<section><h2>Activity timeline</h2><div class="vsl-card"><ul class="vsl-timeline"><li><span class="vsl-dot" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);" aria-hidden="true">✓</span><span><span class="vsl-tl-title">operation_final · gwd-7f2a</span><br><span class="vsl-tl-time" title="2026-12-07 02:58:00 UTC">1 hour ago</span></span></li><li><span class="vsl-dot" style="--vsl-tone:var(--vsl-success);--vsl-tone-soft:var(--vsl-success-soft);--vsl-tone-on-soft:var(--vsl-success-on-soft);" aria-hidden="true">✓</span><span><span class="vsl-tl-title">verification_result · gwd-7f2a</span><br><span class="vsl-tl-time" title="2026-12-07 02:57:00 UTC">1 hour ago</span></span></li><li><span class="vsl-dot" style="--vsl-tone:var(--vsl-cyan);--vsl-tone-soft:var(--vsl-cyan-soft);--vsl-tone-on-soft:var(--vsl-cyan-on-soft);" aria-hidden="true">▶</span><span><span class="vsl-tl-title">execution_intent · gwd-7f2a</span><br><span class="vsl-tl-time" title="2026-12-07 02:56:00 UTC">1 hour ago</span></span></li></ul></div></section>
+<section><h2>States</h2>
+  <div class="vsl-state vsl-state-empty"><strong>Nothing to show yet.</strong></div>
+  <div class="vsl-state vsl-state-unavailable"><strong>Real database writes are disabled</strong>
+    <p>The backend reports the execution boundary as closed: writer_identity_not_approved.</p></div>
+  <div class="vsl-state vsl-state-error"><strong>Could not load the operation list</strong>
+    <p>The API could not be reached. HTTP 0</p></div>
+</section>
+<section><h2>Palette - light</h2><div class="sw-grid"><figure class="sw"><span style="background:#315CFF"></span><figcaption>primary<br><code>#315CFF</code></figcaption></figure><figure class="sw"><span style="background:#00C2FF"></span><figcaption>cyan<br><code>#00C2FF</code></figcaption></figure><figure class="sw"><span style="background:#925CFF"></span><figcaption>violet<br><code>#925CFF</code></figcaption></figure><figure class="sw"><span style="background:#0E9F6E"></span><figcaption>success<br><code>#0E9F6E</code></figcaption></figure><figure class="sw"><span style="background:#D97706"></span><figcaption>warning<br><code>#D97706</code></figcaption></figure><figure class="sw"><span style="background:#DC2626"></span><figcaption>danger<br><code>#DC2626</code></figcaption></figure><figure class="sw"><span style="background:#0284C7"></span><figcaption>info<br><code>#0284C7</code></figcaption></figure><figure class="sw"><span style="background:#F5F7FF"></span><figcaption>bg<br><code>#F5F7FF</code></figcaption></figure><figure class="sw"><span style="background:#FFFFFF"></span><figcaption>sidebar<br><code>#FFFFFF</code></figcaption></figure><figure class="sw"><span style="background:#FFFFFF"></span><figcaption>card<br><code>#FFFFFF</code></figcaption></figure><figure class="sw"><span style="background:#EEF2FF"></span><figcaption>elevated<br><code>#EEF2FF</code></figcaption></figure><figure class="sw"><span style="background:#E2E8F0"></span><figcaption>border<br><code>#E2E8F0</code></figcaption></figure><figure class="sw"><span style="background:#172554"></span><figcaption>text<br><code>#172554</code></figcaption></figure><figure class="sw"><span style="background:#5F6E85"></span><figcaption>text_muted<br><code>#5F6E85</code></figcaption></figure></div></section>
+<section><h2>Palette - dark</h2><div class="sw-grid"><figure class="sw"><span style="background:#5278FF"></span><figcaption>primary<br><code>#5278FF</code></figcaption></figure><figure class="sw"><span style="background:#24CFFF"></span><figcaption>cyan<br><code>#24CFFF</code></figcaption></figure><figure class="sw"><span style="background:#A78BFA"></span><figcaption>violet<br><code>#A78BFA</code></figcaption></figure><figure class="sw"><span style="background:#34D399"></span><figcaption>success<br><code>#34D399</code></figcaption></figure><figure class="sw"><span style="background:#FBBF24"></span><figcaption>warning<br><code>#FBBF24</code></figcaption></figure><figure class="sw"><span style="background:#F87171"></span><figcaption>danger<br><code>#F87171</code></figcaption></figure><figure class="sw"><span style="background:#38BDF8"></span><figcaption>info<br><code>#38BDF8</code></figcaption></figure><figure class="sw"><span style="background:#090F20"></span><figcaption>bg<br><code>#090F20</code></figcaption></figure><figure class="sw"><span style="background:#101A32"></span><figcaption>sidebar<br><code>#101A32</code></figcaption></figure><figure class="sw"><span style="background:#151F38"></span><figcaption>card<br><code>#151F38</code></figcaption></figure><figure class="sw"><span style="background:#1D2A49"></span><figcaption>elevated<br><code>#1D2A49</code></figcaption></figure><figure class="sw"><span style="background:#2B3B5C"></span><figcaption>border<br><code>#2B3B5C</code></figcaption></figure><figure class="sw"><span style="background:#F8FAFC"></span><figcaption>text<br><code>#F8FAFC</code></figcaption></figure><figure class="sw"><span style="background:#A5B4CF"></span><figcaption>text_muted<br><code>#A5B4CF</code></figcaption></figure></div></section>
+<section><h2>Measured contrast</h2><div class="vsl-card"><div class="vsl-table-wrap"><table class="vsl-table"><thead><tr><th scope="col">Text on background</th><th scope="col">Light</th><th scope="col">Dark</th><th scope="col">WCAG AA</th></tr></thead><tbody><tr><td>text on bg</td><td>13.74:1</td><td>18.23:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>text on card</td><td>14.69:1</td><td>15.62:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>text_muted on bg</td><td>4.84:1</td><td>9.11:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>text_muted on card</td><td>5.18:1</td><td>7.81:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>link on card</td><td>5.12:1</td><td>7.70:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>primary_on_soft on primary_soft</td><td>7.13:1</td><td>7.55:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>success_on_soft on success_soft</td><td>7.95:1</td><td>8.19:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>warning_on_soft on warning_soft</td><td>6.37:1</td><td>9.15:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>danger_on_soft on danger_soft</td><td>6.80:1</td><td>7.85:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr><tr><td>hero_text on hero_to</td><td>5.72:1</td><td>6.30:1</td><td><span class="vsl-badge" style="--vsl-tone:var(--vsl-neutral);--vsl-tone-soft:var(--vsl-neutral-soft);--vsl-tone-on-soft:var(--vsl-neutral-on-soft);"><span aria-hidden="true">·</span>Pass</span></td></tr></tbody></table></div></div></section>
+
+<script>
+const light = document.getElementById('vsl-light'), dark = document.getElementById('vsl-dark');
+const button = document.getElementById('toggle');
+button.addEventListener('click', () => {
+  const toDark = light.media !== 'not all';
+  light.media = toDark ? 'not all' : 'all';
+  dark.media = toDark ? 'all' : 'not all';
+  document.documentElement.dataset.theme = toDark ? 'dark' : 'light';
+  button.textContent = toDark ? 'Switch to light' : 'Switch to dark';
+});
+</script></body></html>

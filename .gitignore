@@ -63,3 +63,6 @@ reports/
 # Original Olist CSV files are never redistributed (see docs/ecommerce-data.md)
 olist_data/
 olist*.csv
+
+# Generated, machine-specific SQL Server grant script (python -m scripts.db_grants --machine X > dq_reader.sql); review and run it locally, never commit it
+/dq_reader.sql

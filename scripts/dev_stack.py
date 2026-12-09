@@ -1,4 +1,4 @@
-r"""One predictable local-development launcher: API + Operations Dashboard + VerbaLedger Explorer.
+r"""One predictable local-development launcher: API + VSL Governed DataOps Platform + the two Phase 10 dashboards.
 
     .\.venv\Scripts\python.exe -m scripts.dev_stack            (PowerShell, from the project root)
 
@@ -14,7 +14,10 @@ environment for each child process itself, so they cannot disagree.
 * It touches no database itself. The API uses DATABASE_URL / APPROVAL_STORE_PATH / GOVERNANCE_LEDGER_PATH exactly as
   your environment or defaults specify; the simulator database is only read, as before.
 * Success is reported only after: ready.authentication == dev_static, viewer token -> 200, no token -> 401,
-  explorer token on the ledger -> 200/503, and both dashboards answer their Streamlit health check.
+  explorer token on the ledger -> 200/503, and every started UI answers its Streamlit health check.
+
+Ports: API 8000, platform 8503, Operations Dashboard 8501, VerbaLedger Explorer 8502. ``--platform-only`` starts just the
+API and the platform interface, which is what a demonstration needs.
 """
 from __future__ import annotations
 
@@ -80,11 +83,24 @@ def api_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int) -> 
     return env
 
 
-def ops_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int, ops_port: int, ledger_port: int) -> dict[str, str]:
+def ops_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int, ops_port: int, ledger_port: int,
+            platform_port: int = 8503) -> dict[str, str]:
     env = {k: v for k, v in base.items() if not k.startswith("APPROVAL_")}  # the UIs never need the approval secrets
     env.update(DASHBOARD_API_BASE_URL=f"http://127.0.0.1:{api_port}/api/v1", DASHBOARD_API_TOKEN=auth["viewer"], DASHBOARD_INVESTIGATE_TOKEN=auth["investigator"],
-               OPS_DASHBOARD_URL=f"http://127.0.0.1:{ops_port}", LEDGER_EXPLORER_URL=f"http://127.0.0.1:{ledger_port}")
+               OPS_DASHBOARD_URL=f"http://127.0.0.1:{ops_port}", LEDGER_EXPLORER_URL=f"http://127.0.0.1:{ledger_port}",
+               PLATFORM_URL=f"http://127.0.0.1:{platform_port}")
     env.pop("LEDGER_EXPLORER_API_TOKEN", None)
+    env.pop("PLATFORM_API_TOKEN", None)
+    return env
+
+
+def platform_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int, ops_port: int, ledger_port: int,
+                 platform_port: int) -> dict[str, str]:
+    """The platform interface reads with the viewer token (incident:read, operation:read, approval:list, ledger:read,
+    database:read). It is never given the approver token: an approver types their own into the confirmation form."""
+    env = ops_env(auth, base, api_port, ops_port, ledger_port, platform_port)
+    env.pop("DASHBOARD_INVESTIGATE_TOKEN", None)
+    env["PLATFORM_API_TOKEN"] = auth["viewer"]
     return env
 
 
@@ -157,7 +173,8 @@ def recovery_status(auth: Mapping[str, str], api_port: int) -> tuple[bool | None
     return False, f"UNAVAILABLE - reason: {info.get('reason', 'unknown')}. {info.get('fix', '')}".strip()
 
 
-def verify(auth: Mapping[str, str], api_port: int, ops_port: int | None, ledger_port: int | None, *, wait: float = 40.0) -> list[tuple[str, bool, str]]:
+def verify(auth: Mapping[str, str], api_port: int, ops_port: int | None, ledger_port: int | None, *, wait: float = 40.0,
+           platform_port: int | None = None) -> list[tuple[str, bool, str]]:
     base = f"http://127.0.0.1:{api_port}/api/v1"
     results: list[tuple[str, bool, str]] = []
     mode, deadline = None, time.monotonic() + wait
@@ -176,7 +193,8 @@ def verify(auth: Mapping[str, str], api_port: int, ops_port: int | None, ledger_
                 ("no token      -> /incidents", c_none == 401, f"HTTP {c_none} (expect 401)"),
                 ("wrong token   -> /incidents", c_bad == 401, f"HTTP {c_bad} (expect 401)"),
                 ("explorer token -> /ledger/summary", c_led in (200, 503), f"HTTP {c_led} (expect 200; 503 = no ledger file yet)")]
-    for name, port in (("Operations Dashboard", ops_port), ("VerbaLedger Explorer", ledger_port)):
+    for name, port in (("VSL Governed DataOps Platform", platform_port), ("Operations Dashboard", ops_port),
+                       ("VerbaLedger Explorer", ledger_port)):
         if port is None:
             continue
         ok, code = False, 0
@@ -203,8 +221,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--api-port", type=int, default=8000)
     p.add_argument("--ops-port", type=int, default=8501)
     p.add_argument("--ledger-port", type=int, default=8502)
+    p.add_argument("--platform-port", type=int, default=8503)
     p.add_argument("--no-ui", action="store_true", help="start only the API")
-    p.add_argument("--open", action="store_true", help="open both dashboards in your browser once verified")
+    p.add_argument("--platform-only", action="store_true", help="start the API and the platform interface only")
+    p.add_argument("--open", action="store_true", help="open the platform interface in your browser once verified")
     p.add_argument("--show-approver-token", action="store_true", help="print the dev approver token once (you type it into Human Review)")
     p.add_argument("--check-only", action="store_true", help="verify an already running stack started by this launcher, then exit")
     a = p.parse_args(argv)
@@ -216,12 +236,17 @@ def main(argv: list[str] | None = None) -> int:
             print("WARNING: not running inside a virtual environment. Use .\\.venv\\Scripts\\python.exe -m scripts.dev_stack")
         auth = load_or_create_auth()
         if a.check_only:
-            res = verify(auth, a.api_port, None if a.no_ui else a.ops_port, None if a.no_ui else a.ledger_port, wait=5)
+            skip_extra = a.no_ui or a.platform_only
+            res = verify(auth, a.api_port, None if skip_extra else a.ops_port, None if skip_extra else a.ledger_port,
+                         wait=5, platform_port=None if a.no_ui else a.platform_port)
             for name, ok, detail in res:
                 print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
             return 0 if all(ok for _, ok, _ in res) else 1
         base = dict(os.environ)
-        ports = [("API", a.api_port)] + ([] if a.no_ui else [("Operations Dashboard", a.ops_port), ("VerbaLedger Explorer", a.ledger_port)])
+        uis = [] if a.no_ui else ([("VSL Governed DataOps Platform", a.platform_port)] if a.platform_only else
+                                  [("VSL Governed DataOps Platform", a.platform_port),
+                                   ("Operations Dashboard", a.ops_port), ("VerbaLedger Explorer", a.ledger_port)])
+        ports = [("API", a.api_port)] + uis
         for label, port in ports:
             if port_in_use(port):
                 raise LauncherError(describe_busy_api(port) if label == "API" else f"Port {port} ({label}) is already in use. Close what uses it, or pass a different port.")
@@ -233,7 +258,10 @@ def main(argv: list[str] | None = None) -> int:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         specs = [("api", api_command(a.api_port), api_env(auth, base, a.api_port))]
         if not a.no_ui:
-            specs += [("ops", streamlit_command("dashboard/ops_app.py", a.ops_port), ops_env(auth, base, a.api_port, a.ops_port, a.ledger_port)),
+            specs += [("platform", streamlit_command("dashboard/platform_app.py", a.platform_port),
+                       platform_env(auth, base, a.api_port, a.ops_port, a.ledger_port, a.platform_port))]
+        if not a.no_ui and not a.platform_only:
+            specs += [("ops", streamlit_command("dashboard/ops_app.py", a.ops_port), ops_env(auth, base, a.api_port, a.ops_port, a.ledger_port, a.platform_port)),
                       ("ledger", streamlit_command("dashboard/ledger_app.py", a.ledger_port), ledger_env(auth, base, a.api_port, a.ops_port, a.ledger_port))]
     except LauncherError as exc:
         print(f"ERROR: {exc}")
@@ -248,7 +276,9 @@ def main(argv: list[str] | None = None) -> int:
             flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             procs.append((name, subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=fh, stderr=subprocess.STDOUT, creationflags=flags)))
             print(f"started {name} (pid {procs[-1][1].pid}); log: {LOG_DIR / (name + '.log')}")
-        results = verify(auth, a.api_port, None if a.no_ui else a.ops_port, None if a.no_ui else a.ledger_port)
+        skip_extra = a.no_ui or a.platform_only
+        results = verify(auth, a.api_port, None if skip_extra else a.ops_port, None if skip_extra else a.ledger_port,
+                         platform_port=None if a.no_ui else a.platform_port)
         for name, ok, detail in results:
             print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
         dead = [(n, pr) for n, pr in procs if pr.poll() is not None]
@@ -260,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\nVERIFIED. Open:")
         print(f"  API docs               http://127.0.0.1:{a.api_port}/docs")
         if not a.no_ui:
+            print(f"  VSL Governed DataOps   http://127.0.0.1:{a.platform_port}      <- the platform interface")
+        if not a.no_ui and not a.platform_only:
             print(f"  Operations Dashboard   http://127.0.0.1:{a.ops_port}")
             print(f"  VerbaLedger Explorer   http://127.0.0.1:{a.ledger_port}")
         _available, _note = recovery_status(auth, a.api_port)
@@ -268,8 +300,7 @@ def main(argv: list[str] | None = None) -> int:
               + (auth["approver"] if a.show_approver_token else "run again with --show-approver-token to display it"))
         print("Press Ctrl+C to stop everything this launcher started.")
         if a.open and not a.no_ui:
-            webbrowser.open(f"http://127.0.0.1:{a.ops_port}")
-            webbrowser.open(f"http://127.0.0.1:{a.ledger_port}")
+            webbrowser.open(f"http://127.0.0.1:{a.platform_port}")
         while all(pr.poll() is None for _, pr in procs):
             time.sleep(1)
         for n, pr in procs:

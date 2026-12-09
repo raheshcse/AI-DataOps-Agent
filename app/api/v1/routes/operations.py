@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Header, Path, Query
 
 from app.api.v1.errors import ApiError
 from app.api.v1.idempotency import run_idempotent
-from app.api.v1.schemas import ApprovalItemOut, CancelIn, CancelOut, OperationOut, Page
+from app.api.v1.schemas import ApprovalItemOut, CancelIn, CancelOut, OperationOut, Page, RecoveryOperationViewOut
 from app.api.v1.security import Caller, get_services, require
 from app.governance.ledger import GovernanceLedgerError
+from app.operations.recovery_mapping import operation_state_for_recovery
 from app.operations.states import STATES, InvalidTransition
 from app.persistence.operations import OperationNotFound, OperationRecordStore, StaleOperation
 from app.recovery import ApprovalDenied
@@ -47,6 +48,23 @@ async def list_operations(state: str | None = Query(None, pattern=_STATE_PATTERN
     rows = ops.list(state=state, incident_id=incident_id, limit=limit, offset=offset)
     return Page[OperationOut](items=[OperationOut(**service.operation_item(r, full=full)) for r in rows],
                               total=ops.count(state=state, incident_id=incident_id), limit=limit, offset=offset)
+
+
+@router.get("/operations/recoveries/{recovery_id}", response_model=RecoveryOperationViewOut)
+async def recovery_operation_view(recovery_id: str = Path(min_length=1, max_length=64),
+                                  _: Caller = Depends(require("operation:read")),
+                                  services: Services = Depends(get_services)) -> RecoveryOperationViewOut:
+    """A v1 recovery shown in the operation states (OD6-12: a read-only mapping; no operation row exists for it)."""
+    row = services.store.get_recovery(recovery_id)
+    if row is None:
+        raise ApiError(404, "recovery_not_found", "No such recovery.")
+    approval = None
+    if row["approval_request_id"] and services.approvals is not None:
+        record = services.approvals.store.get(row["approval_request_id"])
+        approval = record.summary() if record else None
+    now = services.approvals.clock() if services.approvals is not None else None
+    view = operation_state_for_recovery(row, approval, now)
+    return RecoveryOperationViewOut(recovery_id=recovery_id, stored_status=row["status"], **view)
 
 
 @router.get("/operations/{operation_id}", response_model=OperationOut)

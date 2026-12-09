@@ -141,12 +141,14 @@ def test_create_refuses_an_expiry_beyond_24_hours(tmp_path):
     assert err.value.code == "invalid_expiry"
 
 
-def test_database_update_kind_is_not_available_yet(tmp_path):
+def test_a_database_update_binding_cannot_carry_a_recovery_action(tmp_path):
+    """Milestone 7.4 superseded "not available yet": the database_update kind now exists, but ONLY for actions in the
+    separate database-update catalogue. A recovery action bound as a database update is still refused."""
     env = make_env(tmp_path)
     with pytest.raises(ApprovalDenied) as err:
         create(env, kind="database_update", target={"server_ref": None, "database": "d", "schema": "s", "table": "t"},
                scope={"permitted_fields": ["a"], "key_columns": ["k"], "key_values": [1]}, expected_before_digest="b" * 64)
-    assert err.value.code == "kind_not_available"
+    assert err.value.code == "kind_action_mismatch"
 
 
 # ------------------------------------------------------------------------------------------ valid use
