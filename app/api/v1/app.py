@@ -14,7 +14,8 @@ from fastapi import FastAPI, Request
 
 from app import __version__
 from app.api.v1.errors import install_error_handlers
-from app.api.v1.routes import approvals, dashboard, databases, demo, health, incidents, ledger, operations, recoveries, reviews, simulator, tickets
+from app.api.v1.routes import (approvals, dashboard, databases, demo, gateway, health, incidents, ledger, operations, recoveries,
+                               reviews, simulator, tickets)
 from app.api.v1.security import ServicesProvider
 from app.services.container import Services
 
@@ -40,6 +41,7 @@ def create_api_app(services_factory: Callable[[], Services], sim_repository_fact
         response.headers["X-Request-ID"] = request.state.request_id
         return response
 
-    for module in (health, incidents, approvals, operations, recoveries, tickets, ledger, simulator, databases, demo, reviews, dashboard):
+    for module in (health, incidents, approvals, operations, gateway, recoveries, tickets, ledger, simulator, databases, demo, reviews,
+                   dashboard):
         api.include_router(module.router)
     return api

@@ -90,3 +90,26 @@ def test_investigator_credential_is_added_to_an_older_file_and_only_the_ops_ui_g
     authenticator = build_authenticator(ds.api_env(a, {}, 8000))
     roles = authenticator.authenticate(a["investigator"]).roles
     assert "operator" in roles and "recovery_admin" not in roles and "recovery_approver" not in roles  # it can never approve
+
+
+def test_the_platform_interface_gets_the_viewer_token_and_no_approval_secret(tmp_path):
+    auth = ds.load_or_create_auth(tmp_path / "a.json")
+    env = ds.platform_env(auth, {"APPROVAL_SIGNING_KEY": "x", "APPROVAL_DEV_CREDENTIALS": "y"}, 8000, 8501, 8502, 8503)
+    assert env["PLATFORM_API_TOKEN"] == auth["viewer"]
+    assert not any(k.startswith("APPROVAL_") for k in env)
+    assert auth["approver"] not in env.values() and auth["signing_key"] not in env.values()
+    assert "DASHBOARD_INVESTIGATE_TOKEN" not in env            # the platform never starts an investigation
+    assert env["PLATFORM_URL"] == "http://127.0.0.1:8503"
+
+
+def test_the_two_phase_10_apps_never_receive_the_platform_token(tmp_path):
+    auth = ds.load_or_create_auth(tmp_path / "a.json")
+    ops = ds.ops_env(auth, {}, 8000, 8501, 8502, 8503)
+    ledger = ds.ledger_env(auth, {}, 8000, 8501, 8502)
+    assert "PLATFORM_API_TOKEN" not in ops and "PLATFORM_API_TOKEN" not in ledger
+
+
+def test_the_launcher_starts_the_platform_interface_by_default():
+    assert "dashboard/platform_app.py" in " ".join(ds.streamlit_command("dashboard/platform_app.py", 8503))
+    source = (ds.ROOT / "scripts" / "dev_stack.py").read_text(encoding="utf-8")
+    assert "--platform-only" in source and "platform_app.py" in source

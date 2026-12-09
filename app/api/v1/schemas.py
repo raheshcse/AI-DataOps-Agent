@@ -258,6 +258,15 @@ class V2DecisionOut(BaseModel):
     executed: bool = False
 
 
+class RecoveryOperationViewOut(BaseModel):
+    """Read-only view of a v1 recovery in the operation states (OD6-12): nothing is stored for it."""
+    recovery_id: str
+    stored_status: str
+    state: str
+    reason: str
+    exactness: str
+
+
 class CancelOut(BaseModel):
     approval: ApprovalItemOut | None = None
     operation: OperationOut | None = None

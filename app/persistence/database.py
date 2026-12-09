@@ -323,8 +323,82 @@ CREATE TABLE api_idempotency_keys (
 CREATE INDEX ix_api_idempotency_created ON api_idempotency_keys(created_at);
 """
 
+# Migration 5 (Phase 7 milestones 7.5 and 7.7): single-use execution grants, the transactional ledger outbox and the
+# persisted ledger mode. Nothing here is ever deleted: grants and outbox rows only change state, enforced by triggers.
+_MIGRATION_5 = """
+CREATE TABLE execution_grants (
+    grant_id            TEXT PRIMARY KEY CHECK (length(grant_id) = 36 AND substr(grant_id, 1, 4) = 'grt-'),
+    operation_id        TEXT NOT NULL REFERENCES operations(operation_id),
+    approval_request_id TEXT NOT NULL,
+    claim_ref           TEXT NOT NULL,
+    binding_digest      TEXT NOT NULL,
+    plan_digest         TEXT NOT NULL,
+    nonce               TEXT NOT NULL UNIQUE,
+    key_id              TEXT NOT NULL,
+    seal                TEXT NOT NULL,
+    issued_at           TEXT NOT NULL,
+    expires_at          TEXT NOT NULL,
+    state               TEXT NOT NULL DEFAULT 'issued' CHECK (state IN ('issued','redeemed','expired','void')),
+    redeemed_at         TEXT,
+    redeemed_by         TEXT
+);
+CREATE UNIQUE INDEX ux_grants_operation ON execution_grants(operation_id);
+
+CREATE TABLE ledger_outbox (
+    outbox_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id        TEXT NOT NULL UNIQUE CHECK (length(event_id) = 36 AND substr(event_id, 1, 4) = 'evt-'),
+    operation_id    TEXT,
+    decision_id     TEXT NOT NULL,
+    event_code      TEXT NOT NULL,
+    outcome         TEXT NOT NULL,
+    caused_by       TEXT,
+    payload_json    TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','delivered')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT,
+    last_attempt_at TEXT,
+    delivered_at    TEXT,
+    ledger_entry_id TEXT
+);
+CREATE INDEX ix_outbox_state ON ledger_outbox(state, outbox_id);
+CREATE INDEX ix_outbox_operation ON ledger_outbox(operation_id);
+
+CREATE TABLE ledger_mode (
+    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1),
+    mode       TEXT NOT NULL CHECK (mode IN ('normal','degraded')),
+    reason     TEXT NOT NULL,
+    since      TEXT NOT NULL,
+    changed_by TEXT NOT NULL
+);
+INSERT INTO ledger_mode (singleton, mode, reason, since, changed_by)
+VALUES (1, 'normal', 'initial', strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'migration_5');
+
+CREATE TRIGGER trg_grants_single_use BEFORE UPDATE OF state ON execution_grants WHEN OLD.state <> 'issued'
+BEGIN SELECT RAISE(ABORT, 'grant_already_settled'); END;
+
+CREATE TRIGGER trg_grants_fields_fixed BEFORE UPDATE OF grant_id, operation_id, approval_request_id, claim_ref, binding_digest, plan_digest, nonce, key_id, seal, issued_at, expires_at ON execution_grants
+BEGIN SELECT RAISE(ABORT, 'grant_is_immutable'); END;
+
+CREATE TRIGGER trg_outbox_event_fixed BEFORE UPDATE OF event_id, operation_id, decision_id, event_code, outcome, caused_by, payload_json, created_at ON ledger_outbox
+BEGIN SELECT RAISE(ABORT, 'outbox_event_is_immutable'); END;
+
+CREATE TRIGGER trg_outbox_delivered_final BEFORE UPDATE OF state ON ledger_outbox WHEN OLD.state = 'delivered'
+BEGIN SELECT RAISE(ABORT, 'outbox_event_already_delivered'); END;
+
+CREATE TRIGGER trg_grants_no_delete BEFORE DELETE ON execution_grants
+BEGIN SELECT RAISE(ABORT, 'grants_are_not_deleted'); END;
+
+CREATE TRIGGER trg_outbox_no_delete BEFORE DELETE ON ledger_outbox
+BEGIN SELECT RAISE(ABORT, 'outbox_events_are_not_deleted'); END;
+
+CREATE TRIGGER trg_ledger_mode_no_delete BEFORE DELETE ON ledger_mode
+BEGIN SELECT RAISE(ABORT, 'ledger_mode_is_not_deleted'); END;
+"""
+
 # (version, script). Append only; never edit a released migration.
-MIGRATIONS: list[tuple[int, str]] = [(1, _MIGRATION_1), (2, _MIGRATION_2), (3, _MIGRATION_3), (4, _MIGRATION_4)]
+MIGRATIONS: list[tuple[int, str]] = [(1, _MIGRATION_1), (2, _MIGRATION_2), (3, _MIGRATION_3), (4, _MIGRATION_4),
+                                     (5, _MIGRATION_5)]
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 

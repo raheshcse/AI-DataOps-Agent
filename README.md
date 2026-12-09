@@ -321,6 +321,20 @@ lists 8 PreNode stages PN-01..PN-08 and 22 invariants INV-01..INV-22 with status
 Details: [docs/governance-and-safety.md](docs/governance-and-safety.md), [docs/governance-catalogue.md](docs/governance-catalogue.md),
 [docs/vsl-governance.md](docs/vsl-governance.md).
 
+### Phase 7: the Governance Gateway (database updates)
+
+A typed database update (`apply_database_update`) passes through one Governance Gateway:
+* **Proposal:** a closed proposal; environment registry; risk classifier v2.
+* **Decision:** policy set PSET-000001; the same compiled VSL gates as above.
+* **Approval:** a digest-v2 approval by `recovery_admin`.
+* **Execution:** revalidation at the time of use; a sealed single-use grant; a write adapter.
+* **Afterwards:** independent read-only verification, then VerbaLedger evidence with a transactional outbox and
+  ledger-degraded mode.
+
+**Real writes are impossible today.** The write allow-list is empty (D12), and the production writer and verifier refuse to
+run until their identities are approved. The lifecycle is tested end to end with test doubles. See
+[docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md).
+
 ## 6. Worked examples
 
 All data below is synthetic. The pseudocode is illustrative, not captured output; no execution log is claimed.
@@ -403,7 +417,8 @@ app/
   persistence/          SQLite schema and repositories
   simulation/ demo/     SQL Server simulator and in-process synthetic incidents
   integrations/         github_issues.py (optional)
-dashboard/              ops_app.py, ledger_app.py, clients and view models
+dashboard/              platform_app.py (the platform interface), ops_app.py, ledger_app.py,
+                        tokens/theme/components (design system), clients and view models
 scripts/                db_*, dev_stack, check_prereqs, check_database_identity, scenario, investigate, ...
 config/                 data_quality_rules.yaml
 tests/                  pytest suite; tests/integration/ needs a real SQL Server and is destructive
@@ -412,6 +427,82 @@ data/ logs/ .dev/ .env  local runtime state and secrets (git-ignored)
 ```
 
 ## 9. Installation and local setup (Windows)
+
+### HOW TO RUN THE VSL GOVERNED DATAOPS PLATFORM
+
+Copy and paste. All paths are relative to the project root (the folder holding `README.md`).
+
+**First time only — create the environment and install dependencies**
+
+```powershell
+cd <the folder that contains README.md>
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dashboard.txt
+Copy-Item .env.example .env        # first time only
+```
+
+**Development — one terminal, one command (recommended)**
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.dev_stack --platform-only --open --show-approver-token
+```
+
+The launcher starts the API on `http://127.0.0.1:8000` and the platform on `http://127.0.0.1:8503`, generates and wires
+the development credentials itself, prints `VERIFIED` only after six checks pass, and prints the approver token you type
+into an approval confirmation. Press `Ctrl+C` to stop everything it started. Add `--open` to launch the browser.
+
+To start the two Phase 10 dashboards as well (Operations Dashboard on 8501, VerbaLedger Explorer on 8502), drop
+`--platform-only`:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.dev_stack --open --show-approver-token
+```
+
+**Development — two terminals, if you prefer to run the parts yourself**
+
+```powershell
+# Terminal 1 - API (project root)
+cd <the folder that contains README.md>
+$env:APPROVAL_AUTH_MODE = "dev_static"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+# Terminal 2 - platform interface (project root, a second window)
+cd <the folder that contains README.md>
+$env:DASHBOARD_API_BASE_URL = "http://127.0.0.1:8000/api/v1"
+$env:PLATFORM_API_TOKEN = "<a token whose role has incident:read, operation:read, approval:list, ledger:read>"
+$env:PLATFORM_INVESTIGATE_TOKEN = "<a token whose role is investigation_runner (investigation:run only); optional - without it the assistant cannot start investigations>"
+.\.venv\Scripts\streamlit.exe run dashboard\platform_app.py --server.port 8503 --server.address 127.0.0.1
+```
+
+Run the two terminals this way only if you are managing credentials yourself; `dev_stack` exists because keeping the
+API's and the interface's environments in step by hand kept going wrong.
+
+**Production**
+
+There is no JavaScript bundle to build: the interface is served by Streamlit. A production run needs real authentication
+(`APP_ENV=production` refuses `dev_static`), explicit store paths, and a reverse proxy in front of both processes:
+
+```powershell
+# API
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# Interface (headless, no usage statistics)
+.\.venv\Scripts\streamlit.exe run dashboard\platform_app.py --server.port 8503 --server.address 127.0.0.1 --server.headless true --browser.gatherUsageStats false
+```
+
+**Tests and checks**
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rs                       # the whole suite
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_p7_8_frontend.py   # the interface only
+.\.venv\Scripts\python.exe -m scripts.design_preview                                   # regenerate the style guide
+.\.venv\Scripts\python.exe -m scripts.dev_stack --platform-only --check-only           # verify a running stack
+```
+
+
 
 Prerequisites: Windows 10/11 PowerShell, Git, 64-bit Python 3.10+, access to GitHub and PyPI (the VSL packages install from pinned
 GitHub commits). For the SQL Server simulator: SQL Server (Express is fine) and Microsoft ODBC Driver 17/18
@@ -512,6 +603,17 @@ POST /api/v1/approvals/{request_id}/decision
 The recovery request body is optional; without one the action is derived by code from the investigation's evidence. `RecoveryOut`
 exposes `status`, `phase`, `execution_status`, `verified_outcome`, `reasons`, `approval_request_id` and `decision_id`.
 
+**VSL Governed DataOps Platform** (`dashboard/platform_app.py`, port 8503) is the unified operator interface, with seven
+sections: Overview, DataOps Assistant (a conversational workspace plus the pipeline, execution-history, report and
+governance-agent views), Operations Monitor (Execution, Verification), Approvals, Governed Actions & Audit (exactly two
+views: Action Monitor and VerbaLedger Explorer), Environments and Settings, in a light and dark Electric Cobalt theme. It
+reads the authenticated API only. The state it can change is an approval decision or a withdrawal (relayed with the
+approver's own token) and the start of the existing read-only investigation agent (permission `investigation:run`).
+The assistant has no language model and no streaming: it routes a message to real read-only endpoints and shows what
+the backend answered. It never runs SQL and never executes, approves, proposes or verifies anything. See
+[docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md) and the
+generated style guide [design-system-preview.html](docs/implementation/phase-7/design-system-preview.html).
+
 **Operations Dashboard** (`dashboard/ops_app.py`) pages: Overview, Pipelines, Data Quality, Incidents, AI Investigations, Run History,
 Human Review, Recovery & approvals, Tickets, Settings. It is read-only except for approval decisions, starting investigations and
 importing simulator incidents, all via the API. **VerbaLedger Explorer** (`dashboard/ledger_app.py`) is read-only. Neither has a UI login;
@@ -570,6 +672,8 @@ tamper-evident, not immutable or externally anchored; no claim of regulatory com
 | **Implemented and tested offline** | Read-only investigation (offline mode); evidence-grounded reports; VSL gates (2 invariants, 1 PreNode); approvals (binding, seal, single use, expiry); risk policy; target guard; idempotent execution claim; independent verification; ledger and governance view; per-PreNode verdicts; dashboards |
 | **Partial** | INV-14 fact vs hypothesis (structure and deterministic review flags, no automatic promotion); evidence provenance (locally stamped, unsigned); live OpenAI mode (implemented, never run); ticketing (fakes only) |
 | **Not run in this environment** | SQL Server integration tests, recovery on a real `_test` database, Windows full-suite and Python 3.12 runs, Docker, CI, real-browser stub check |
+| **Phase 7.8 platform interface** | One Streamlit application over the authenticated API: seven sections, Electric Cobalt light and dark, token-driven design system, WCAG AA contrast measured by test, no sample data and no governance bypass |
+| **Phase 7 Gateway (7.4 to 7.7), tested with test doubles** | Governance Gateway, classifier v2, PSET-000001, environment registry, governed execution with single-use grants, independent verification, ledger port, transactional outbox, ledger-degraded mode. Real writes and real verification are disabled until a writer identity, grants, a target and a verifier identity are approved |
 | **Planned (proposals, not commitments)** | Executable, governed compensation (INV-20); signed evidence collection; real identity provider; externally anchored ledger; multi-replica stores; additional low-risk action classes |
 
 ## 15. Contributing and license
@@ -594,7 +698,8 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 [Troubleshooting](docs/troubleshooting.md) · [Release readiness](docs/release-readiness.md) ·
 [Governance catalogue](docs/governance-catalogue.md) · [Evidence policy](docs/governance-evidence-policy.md) ·
 [Acceptance tests](docs/governance-acceptance-tests.md) · [VSL governance notes](docs/vsl-governance.md) ·
-[Windows setup](docs/windows-setup.md)
+[Windows setup](docs/windows-setup.md) · [Phase 7 governed lifecycle](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md) ·
+[Phase 7.8 interface](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md)
 
 ## 18. Summary
 

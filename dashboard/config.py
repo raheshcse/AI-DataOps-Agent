@@ -46,6 +46,22 @@ def investigate_token() -> str | None:
     return os.environ.get("DASHBOARD_INVESTIGATE_TOKEN") or None
 
 
+def platform_token() -> str | None:
+    """Token for the VSL Governed DataOps Platform (Phase 7.8). It needs the read permissions of the ``viewer`` role:
+    incident:read, operation:read, approval:list, ledger:read and database:read. Approvals are NOT made with it: an
+    approver types their own token into the confirmation form. Falls back to the Operations Dashboard token so an
+    existing local setup keeps working. Never displayed or logged."""
+    return os.environ.get("PLATFORM_API_TOKEN") or os.environ.get("DASHBOARD_API_TOKEN") or None
+
+
+def platform_investigate_token() -> str | None:
+    """Token the platform uses ONLY to start an investigation (``POST /incidents/{id}/investigations``). It needs the
+    ``investigation_runner`` role (``investigation:run`` and nothing else). There is deliberately NO fallback to
+    ``PLATFORM_API_TOKEN`` or ``DASHBOARD_INVESTIGATE_TOKEN``: when unset, starting an investigation fails closed. Never
+    displayed or logged."""
+    return os.environ.get("PLATFORM_INVESTIGATE_TOKEN") or None
+
+
 def explorer_token() -> str | None:
     """Separate token for the VerbaLedger Explorer (needs ``ledger:read``). Never displayed or logged."""
     return os.environ.get("LEDGER_EXPLORER_API_TOKEN") or None
@@ -66,6 +82,10 @@ def ops_dashboard_url() -> str:
 
 def ledger_explorer_url() -> str:
     return _link("LEDGER_EXPLORER_URL", "http://127.0.0.1:8502")
+
+
+def platform_url() -> str:
+    return _link("PLATFORM_URL", "http://127.0.0.1:8503")
 
 
 def request_timeout() -> float:

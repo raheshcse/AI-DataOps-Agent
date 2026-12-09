@@ -54,7 +54,8 @@ def trigger_names(db):
 def test_migration_3_defines_exactly_the_three_protective_triggers(db):
     with sqlite3.connect(str(db.path)) as c:
         rows = {name: (table, sql) for name, table, sql in
-                c.execute("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name LIKE '%no_delete'")}
+                c.execute("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name LIKE '%no_delete' "
+                          "AND tbl_name IN ('operations', 'operation_events', 'operation_allowed_transitions')")}  # migration 5 adds its own (tested in test_p7_7)
     assert set(rows) == set(TRIGGERS)
     for name, (table, code) in TRIGGERS.items():
         assert rows[name][0] == table and f"RAISE(ABORT, '{code}')" in rows[name][1] and "BEFORE DELETE" in rows[name][1]

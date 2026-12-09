@@ -504,6 +504,9 @@ PINNED_STATE_CHANGING_ROUTES = {
     ("POST", "/incidents/{incident_id}/ticket"), ("POST", "/incidents/{incident_id}/ticket/sync"),
     # Milestone 7.2 (owner-approved): withdraw a v2 request or an operation before any execution claim
     ("POST", "/approvals/{request_id}/cancel"), ("POST", "/operations/{operation_id}/cancel"),
+    # Milestone 7.4: propose through the Governance Gateway (operation:propose, held by no role until OD6-03/OD6-04).
+    # It carries no authority, and there is deliberately no HTTP route that starts execution.
+    ("POST", "/operations"),
 }
 
 
@@ -513,8 +516,8 @@ def _state_changing(routes) -> list[tuple[str, str]]:
 
 
 def test_t18_the_set_of_state_changing_http_routes_is_pinned_and_none_executes_recovery_except_resume():
-    from app.api.v1.routes import approvals, incidents, operations, recoveries, simulator, tickets
-    found = [r for module in (approvals, incidents, operations, recoveries, simulator, tickets)
+    from app.api.v1.routes import approvals, gateway, incidents, operations, recoveries, simulator, tickets
+    found = [r for module in (approvals, incidents, operations, gateway, recoveries, simulator, tickets)
              for r in _state_changing(module.router.routes)]
     assert len(found) == len(set(found)), found   # each route registered exactly once
     assert set(found) == PINNED_STATE_CHANGING_ROUTES
@@ -522,6 +525,8 @@ def test_t18_the_set_of_state_changing_http_routes_is_pinned_and_none_executes_r
     for module in (approvals, operations, approval_api):   # decision and cancel routes record a decision only
         src = Path(module.__file__).read_text(encoding="utf-8")
         assert ".execute(" not in src and "RecoveryExecutor" not in src, module.__name__
+    gw_src = Path(gateway.__file__).read_text(encoding="utf-8")  # the Gateway routes never touch the recovery executor
+    assert "RecoveryExecutor" not in gw_src and "RecoveryRunner" not in gw_src and ".execute(" not in gw_src
 
 
 def test_t18_no_state_changing_route_exists_outside_the_pin():

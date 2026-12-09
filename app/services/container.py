@@ -40,6 +40,8 @@ from app.services.throttle import AuthThrottle
 from app.services.tickets import TicketService
 from app.persistence.idempotency import IdempotencyStore
 from app.persistence.operations import OperationRecordStore
+from app.persistence.database import StoreError
+from app.services.operation_reconciler import OperationReconciler
 
 logger = logging.getLogger("app.services")
 
@@ -62,6 +64,7 @@ class Services:
     throttle: AuthThrottle = field(default_factory=AuthThrottle)
     operations: OperationRecordStore | None = None   # Phase 7: operation records (same database as ``store``)
     idempotency: IdempotencyStore | None = None      # Phase 7: stored responses for Idempotency-Key (migration 4)
+    gateway: Any = None                              # Phase 7 milestones 7.4-7.7: GatewayServices (fail-closed adapters)
     notes: dict[str, str] = field(default_factory=dict)
 
 
@@ -125,6 +128,8 @@ def build_services(environ: Mapping[str, str] | None = None, settings: Settings 
     except Exception as exc:  # noqa: BLE001 - approvals/recovery stay off; the reason is a type name, never a value
         services.recovery_unavailable = "approvals_not_configured:" + type(exc).__name__
         return services
+    _reconcile_operations(services)
+    _build_gateway(services, env, recorder, approvals, database)
     try:
         from app.db.connection import make_engine
         from app.db.repository import SqlRepository
@@ -144,6 +149,38 @@ def build_services(environ: Mapping[str, str] | None = None, settings: Settings 
         if type(exc).__name__ == "UnsafeRecoveryTarget":
             services.recovery_detail = str(exc)[:200]  # a fixed sentence written in app.recovery.actions, never a value
     return services
+
+
+def _build_gateway(services: Services, env: Any, recorder: GovernanceRecorder, approvals: ApprovalService,
+                   database: OperationsDatabase) -> None:
+    """The Governance Gateway (milestones 7.4 to 7.7) with its production adapters, which refuse to write or verify until
+    the owner approves a writer identity, its grants, a target and a verifier identity. If it cannot be built, the rest of
+    the API is unaffected and the reason (a type name) is noted."""
+    if services.operations is None:
+        return
+    try:
+        from app.gateway.wiring import build_production_gateway
+
+        services.gateway = build_production_gateway(env=env, recorder=recorder, approvals=approvals, database=database,
+                                                    operations=services.operations)
+    except Exception as exc:  # noqa: BLE001 - the Gateway stays off; everything else keeps working
+        services.notes["gateway"] = "gateway_unavailable:" + type(exc).__name__
+
+
+def _reconcile_operations(services: Services) -> None:
+    """One reconciliation pass at start-up (milestone 7.3). It applies only provable, permitted transitions and never
+    resolves UNCERTAIN; if the store or the ledger fails, records stay as they are and the reason is noted."""
+    if services.approvals is None or services.operations is None:
+        return
+    try:
+        report = OperationReconciler(services.approvals, services.operations).run_once()
+    except StoreError:
+        services.notes["operation_reconciler"] = "storage_error"
+        return
+    if report.stopped:
+        services.notes["operation_reconciler"] = report.stopped
+    elif report.changed:
+        logger.info("reconciled %d operation transition(s) at start-up", len(report.changed))
 
 
 def recovery_unavailable_info(services: Services) -> tuple[str, dict[str, Any]]:
