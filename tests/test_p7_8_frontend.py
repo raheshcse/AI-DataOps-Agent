@@ -206,15 +206,17 @@ def ui(api):
     made = []
 
     def make(role: str = "viewer", section: str = "overview", *, with_gateway: bool = True, client=None,
-             prepare=None, real_adapters: bool = False, **kwargs):
+             prepare=None, real_adapters: bool = False, investigate_role: str | None = None, **kwargs):
         env = api(**kwargs)
         target = None
         if with_gateway:
             _, target = attach_gateway(env.services, env.ops_path, real_adapters=real_adapters)
         if prepare is not None:
             prepare(env)                      # create real backend state BEFORE the first render
-        runtime.set_override("platform", client or PlatformClient("http://testserver/api/v1", API_TOKENS[role],
-                                                                  http=env.client))
+        # ``role`` is the READ (viewer) token. The investigation-start token is separate and absent unless asked for.
+        runtime.set_override("platform", client or PlatformClient(
+            "http://testserver/api/v1", API_TOKENS[role], http=env.client,
+            investigate_token=API_TOKENS[investigate_role] if investigate_role else None))
         at = AppTest.from_file(APP, default_timeout=60)
         at.query_params["section"] = section
         at.run()

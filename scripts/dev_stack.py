@@ -40,7 +40,9 @@ DEV_DIR = Path(os.environ.get("DEV_STACK_DIR") or ROOT / ".dev")  # DEV_STACK_DI
 AUTH_FILE = DEV_DIR / "dev_auth.json"
 LOG_DIR = DEV_DIR / "logs"
 SUBJECTS = {"viewer": ("dash.viewer", "viewer"), "explorer": ("ledger.viewer", "viewer"), "approver": ("the.approver", "recovery_admin"),
-            "investigator": ("dash.operator", "operator")}  # can start investigations and request (not approve) recoveries
+            "investigator": ("dash.operator", "operator"),  # can start investigations and request (not approve) recoveries
+            # the platform assistant's start-investigation credential: investigation:run and nothing else (least privilege)
+            "platform_investigator": ("platform.investigator", "investigation_runner")}
 
 
 class LauncherError(Exception):
@@ -52,12 +54,14 @@ def load_or_create_auth(path: Path = AUTH_FILE) -> dict[str, str]:
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
         if all(isinstance(data.get(k), str) and len(data[k]) >= 32 for k in ("viewer", "explorer", "approver", "signing_key")):
-            if "investigator" not in data:  # a file written before the Investigate button existed: add only the new credential
-                data["investigator"] = secrets.token_urlsafe(32)
+            added = [k for k in ("investigator", "platform_investigator") if not isinstance(data.get(k), str) or len(data[k]) < 32]
+            if added:  # a file written before these credentials existed: add only the new ones, never replace an existing one
+                for k in added:
+                    data[k] = secrets.token_urlsafe(32)
                 path.write_text(json.dumps(data), encoding="utf-8")
             return data
         raise LauncherError(f"{path} exists but is malformed. Move it aside (do not delete the folder) and rerun to regenerate.")
-    data = {k: secrets.token_urlsafe(32) for k in ("viewer", "explorer", "approver", "investigator", "signing_key")}
+    data = {k: secrets.token_urlsafe(32) for k in ("viewer", "explorer", "approver", "investigator", "platform_investigator", "signing_key")}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -91,16 +95,20 @@ def ops_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int, ops
                PLATFORM_URL=f"http://127.0.0.1:{platform_port}")
     env.pop("LEDGER_EXPLORER_API_TOKEN", None)
     env.pop("PLATFORM_API_TOKEN", None)
+    env.pop("PLATFORM_INVESTIGATE_TOKEN", None)  # only the platform interface gets its own investigation credential
     return env
 
 
 def platform_env(auth: Mapping[str, str], base: Mapping[str, str], api_port: int, ops_port: int, ledger_port: int,
                  platform_port: int) -> dict[str, str]:
     """The platform interface reads with the viewer token (incident:read, operation:read, approval:list, ledger:read,
-    database:read). It is never given the approver token: an approver types their own into the confirmation form."""
+    database:read). It is never given the approver token: an approver types their own into the confirmation form.
+    Starting an investigation uses a SEPARATE token (``platform_investigator``, role ``investigation_runner``: investigation:run
+    only), sent only on that one POST. The Operations Dashboard credentials are unchanged."""
     env = ops_env(auth, base, api_port, ops_port, ledger_port, platform_port)
     env.pop("DASHBOARD_INVESTIGATE_TOKEN", None)
     env["PLATFORM_API_TOKEN"] = auth["viewer"]
+    env["PLATFORM_INVESTIGATE_TOKEN"] = auth["platform_investigator"]
     return env
 
 

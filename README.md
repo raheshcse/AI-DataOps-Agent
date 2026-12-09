@@ -474,6 +474,7 @@ $env:APPROVAL_AUTH_MODE = "dev_static"
 cd <the folder that contains README.md>
 $env:DASHBOARD_API_BASE_URL = "http://127.0.0.1:8000/api/v1"
 $env:PLATFORM_API_TOKEN = "<a token whose role has incident:read, operation:read, approval:list, ledger:read>"
+$env:PLATFORM_INVESTIGATE_TOKEN = "<a token whose role is investigation_runner (investigation:run only); optional - without it the assistant cannot start investigations>"
 .\.venv\Scripts\streamlit.exe run dashboard\platform_app.py --server.port 8503 --server.address 127.0.0.1
 ```
 

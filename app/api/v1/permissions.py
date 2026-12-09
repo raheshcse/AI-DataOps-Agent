@@ -28,6 +28,11 @@ OPERATION_READ = frozenset({"operation:read"})    # operation records and their 
 # approved. Both are owner decisions (OD6-03, OD6-04) not yet taken, so the route answers 403 to every caller until then.
 OPERATION_PROPOSE = frozenset({"operation:propose"})
 
+# Least privilege for the platform's DataOps Assistant: the ONLY thing this role may do is start the existing read-only
+# investigation agent (``POST /incidents/{id}/investigations``). It holds no read, database, ledger, approval, recovery,
+# execution or proposal permission; the assistant reads with a separate viewer token.
+INVESTIGATION_RUN = frozenset({"investigation:run"})
+
 API_PERMISSIONS: dict[str, frozenset[str]] = {
     "api_reader": READ | DATABASE | LEDGER | APPROVAL_LIST | OPERATION_READ,
     "viewer": READ | DATABASE | LEDGER | APPROVAL_LIST | OPERATION_READ,
@@ -35,6 +40,7 @@ API_PERMISSIONS: dict[str, frozenset[str]] = {
     "operator": READ | DATABASE | INVESTIGATE | OPERATE | OPERATION_READ,
     "recovery_approver": READ | DATABASE | DECIDE | LEDGER | APPROVAL_LIST | APPROVAL_CANCEL | OPERATION_READ,
     "recovery_admin": READ | DATABASE | DECIDE | LEDGER | APPROVAL_LIST | APPROVAL_CANCEL | OPERATION_READ,
+    "investigation_runner": INVESTIGATION_RUN,
     "governance_authority": frozenset(),
 }
 

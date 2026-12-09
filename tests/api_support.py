@@ -33,8 +33,10 @@ from tests.agent_support import apply_scenario, server_for
 from tests.recovery_support import ROLES, TOKENS, Clock, Env, make_env
 
 API_TOKENS = {**TOKENS, "reader": "test-reader-token-0123456789abcd", "investigator": "test-investigator-token-0123456789",
-              "operator": "test-operator-token-0123456789ab", "operator2": "test-operator2-token-0123456789a"}
-API_ROLES = {**ROLES, "reader": "api_reader", "investigator": "investigator", "operator": "operator", "operator2": "operator"}
+              "operator": "test-operator-token-0123456789ab", "operator2": "test-operator2-token-0123456789a",
+              "investigation_runner": "test-invrunner-token-0123456789abc"}
+API_ROLES = {**ROLES, "reader": "api_reader", "investigator": "investigator", "operator": "operator", "operator2": "operator",
+             "investigation_runner": "investigation_runner"}
 GITHUB_TOKEN = "ghp_FAKEFAKEFAKE0123456789abcdefghij"
 
 INCIDENT = {"title": "Duplicate orders in the sales report", "description": "We have duplicate orders: the same order appears twice.",

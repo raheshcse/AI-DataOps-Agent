@@ -10,7 +10,10 @@ allow-listed path prefixes, allow-listed methods, no redirects, no retries, toke
 * ``POST /operations/{id}/cancel``  - withdraw an operation before any execution claim;
 * ``POST /incidents/{id}/investigations`` - start the existing READ-ONLY investigation agent (permission
   ``investigation:run``, answers 202 and runs in the background). It runs diagnostics only; it proposes and executes
-  nothing. Sent with the configured token, so a token without that permission is refused by the server (403).
+  nothing. Sent with its OWN token (``investigate_token``, role ``investigation_runner``: ``investigation:run`` and
+  nothing else), never the viewer token. If that token is not configured the call FAILS CLOSED: nothing is sent and
+  there is no fallback to the viewer token. A token without the permission is refused by the server (403). Polling the
+  investigation afterwards is a GET and uses the viewer token.
 
 The first three are sent with the operator's OWN token so the server applies the permission check.
 
@@ -25,7 +28,10 @@ from __future__ import annotations
 import uuid
 import httpx
 
-from dashboard.http_core import HttpCore, Result, seg
+from dashboard.http_core import HttpCore, Problem, Result, seg
+
+# ``Problem.code`` when start_investigation is called without a configured investigation token (fail closed).
+INVESTIGATE_TOKEN_MISSING = "investigation_token_not_configured"
 
 # Every prefix the platform reads. ``/operations`` also carries the two cancel routes; nothing here starts execution.
 PREFIXES = ("/health", "/ready", "/dashboard", "/incidents", "/investigations", "/recoveries", "/approvals",
@@ -43,16 +49,22 @@ def new_idempotency_key() -> str:
 
 
 class PlatformClient:
-    def __init__(self, base_url: str, token: str | None, *, http: httpx.Client | None = None, timeout: float = 10.0) -> None:
+    def __init__(self, base_url: str, token: str | None, *, http: httpx.Client | None = None, timeout: float = 10.0,
+                 investigate_token: str | None = None) -> None:
         self._core = HttpCore(base_url, token, prefixes=PREFIXES, methods=METHODS, http=http, timeout=timeout)
+        self._investigate_token = investigate_token or None  # private; used only by start_investigation
         self.base_url = self._core.base_url
 
-    def __repr__(self) -> str:  # never includes the token
-        return f"PlatformClient({self._core!r})"
+    def __repr__(self) -> str:  # never includes a token
+        return f"PlatformClient({self._core!r}, investigate_token={'set' if self._investigate_token else 'unset'})"
 
     @property
     def has_token(self) -> bool:
         return self._core.has_token
+
+    @property
+    def has_investigate_token(self) -> bool:
+        return bool(self._investigate_token)
 
     # ------------------------------------------------------------------ platform health
     def health(self) -> Result:
@@ -135,9 +147,14 @@ class PlatformClient:
 
     def start_investigation(self, incident_id: str, *, idempotency_key: str | None = None) -> Result:
         """Ask the backend to run the read-only investigation agent for one incident (202, background). Sent once and
-        never retried: a 409 ``investigation_in_progress`` or a timeout is reported, not repeated."""
+        never retried: a 409 ``investigation_in_progress`` or a timeout is reported, not repeated. Uses only the
+        investigation token; with none configured nothing is sent (never a fallback to the viewer token)."""
+        if not self._investigate_token:
+            return Result(problem=Problem(kind="not_configured", code=INVESTIGATE_TOKEN_MISSING,
+                                          message="No investigation token is configured for this interface, so nothing was sent."))
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return self._core.request("POST", f"/incidents/{seg(incident_id)}/investigations", headers=headers)
+        return self._core.request("POST", f"/incidents/{seg(incident_id)}/investigations", headers=headers,
+                                  token=self._investigate_token)
 
     def recoveries(self, *, limit: int = 50, offset: int = 0) -> Result:
         return self._core.get("/recoveries", limit=limit, offset=offset)
@@ -186,5 +203,6 @@ class PlatformClient:
 def from_environment(http: httpx.Client | None = None) -> PlatformClient:
     from dashboard import config
 
-    return PlatformClient(config.api_base_url(), config.platform_token(), http=http, timeout=config.request_timeout())
+    return PlatformClient(config.api_base_url(), config.platform_token(), http=http, timeout=config.request_timeout(),
+                          investigate_token=config.platform_investigate_token())
 

@@ -150,7 +150,7 @@ def test_pending_approvals_are_listed_and_decisions_are_left_to_the_approvals_se
 
 
 def test_investigating_an_incident_starts_the_real_agent_once_and_does_not_claim_a_fix(ui, posts):
-    at = ui(role="investigator", section="assistant", prepare=_incident)
+    at = ui(role="viewer", investigate_role="investigation_runner", section="assistant", prepare=_incident)
     at.session_state["vsl_chat_poll_seconds"] = 30.0
     ask(at, f"Investigate incident {at.env.incident_id}")
     assert [p for p in posts if p[1].endswith("/investigations")] == [("POST", f"/incidents/{at.env.incident_id}/investigations")]
@@ -162,7 +162,7 @@ def test_investigating_an_incident_starts_the_real_agent_once_and_does_not_claim
 
 
 def test_a_token_without_permission_gets_the_backends_refusal_not_a_fake_investigation(ui, posts):
-    at = ui(role="viewer", section="assistant", prepare=_incident)
+    at = ui(role="viewer", investigate_role="viewer", section="assistant", prepare=_incident)  # a token WITHOUT investigation:run
     ask(at, f"investigate incident {at.env.incident_id}")
     assert "Permission refused by the backend" in text_of(at)
     rows = at.env.client.get(f"/api/v1/incidents/{at.env.incident_id}/investigations",

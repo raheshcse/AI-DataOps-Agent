@@ -299,6 +299,13 @@ def _investigate(client, intent, calls, poll=(20.0, 1.0, time.sleep, lambda _t: 
     started = calls(f"POST /incidents/{intent.subject}/investigations", client.start_investigation(intent.subject))
     if not started.ok:
         problem = started.problem
+        if problem and problem.code == "investigation_token_not_configured":  # fail closed: nothing was sent
+            return Reply(markdown="I cannot start that investigation: this interface has no investigation token configured.",
+                         blocks=[_notice("warning", "Investigation token not configured",
+                                         "Starting an investigation needs its own limited token (PLATFORM_INVESTIGATE_TOKEN). "
+                                         "It is not set, so no request was sent and the read-only token was not used instead. "
+                                         "Nothing was changed."), lifecycle_for(None, investigation="none")],
+                         error=True)
         if problem and problem.status == 403:
             return Reply(markdown="I was not allowed to start that investigation.",
                          blocks=[_notice("warning", "Permission refused by the backend",

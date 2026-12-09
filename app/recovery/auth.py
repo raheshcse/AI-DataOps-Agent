@@ -36,6 +36,7 @@ ROLE_VIEWER = "viewer"                     # may look, never approve
 ROLE_API_READER = "api_reader"             # read incidents, investigations, approvals, recoveries, tickets
 ROLE_INVESTIGATOR = "investigator"         # read + create incidents + run investigations
 ROLE_OPERATOR = "operator"                 # investigator + request/resume recoveries + manage tickets
+ROLE_INVESTIGATION_RUNNER = "investigation_runner"  # may ONLY start the read-only investigation agent; nothing else
 
 PERM_RE_ENABLE = "governance:re_enable"
 
@@ -54,6 +55,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ROLE_API_READER: frozenset(),
     ROLE_INVESTIGATOR: frozenset(),
     ROLE_OPERATOR: frozenset(),
+    ROLE_INVESTIGATION_RUNNER: frozenset(),  # no approval permission of any kind
 }
 
 _SUBJECT_RE = re.compile(r"^[A-Za-z0-9_.@-]{1,64}$")

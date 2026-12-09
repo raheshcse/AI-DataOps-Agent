@@ -54,6 +54,14 @@ def platform_token() -> str | None:
     return os.environ.get("PLATFORM_API_TOKEN") or os.environ.get("DASHBOARD_API_TOKEN") or None
 
 
+def platform_investigate_token() -> str | None:
+    """Token the platform uses ONLY to start an investigation (``POST /incidents/{id}/investigations``). It needs the
+    ``investigation_runner`` role (``investigation:run`` and nothing else). There is deliberately NO fallback to
+    ``PLATFORM_API_TOKEN`` or ``DASHBOARD_INVESTIGATE_TOKEN``: when unset, starting an investigation fails closed. Never
+    displayed or logged."""
+    return os.environ.get("PLATFORM_INVESTIGATE_TOKEN") or None
+
+
 def explorer_token() -> str | None:
     """Separate token for the VerbaLedger Explorer (needs ``ledger:read``). Never displayed or logged."""
     return os.environ.get("LEDGER_EXPLORER_API_TOKEN") or None
