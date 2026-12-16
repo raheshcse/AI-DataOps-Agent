@@ -152,13 +152,13 @@ outside this milestone's control.
 |---|---|---|
 | Milestone 7.8 suite (`tests/test_p7_8_chat.py`, `tests/test_p7_8_frontend.py`) | 138 passed | 138 passed |
 | All dashboard suites (7.8 + Phase 10/11 dashboard files, see below) | 271 passed | 271 passed |
-| **Full repository regression** | **2,893 passed, 53 skipped, 0 failed** | **2,893 passed, 53 skipped, 0 failed** |
+| **Full repository regression** | **2,952 passed, 53 skipped, 0 failed** | **2,952 passed, 53 skipped, 0 failed** |
 
 The dashboard figure is `pytest -q tests/test_p7_8_chat.py tests/test_p7_8_frontend.py tests/test_phase10_dashboard_app.py
 tests/test_phase10_dashboard_units.py tests/test_phase10_explorer.py tests/test_phase11_dashboard_ui.py
 tests/test_phase11_explorer.py tests/test_phase11_investigate_ui.py`. An earlier revision of this table gave 110 and 208; the
 7.8 suite has since grown (conversational assistant tests) and the file set behind 208 was not recorded, so both
-figures were re-measured. The full-suite figure includes the three restored ledger concurrency tests.
+figures were re-measured. The full-suite figure includes the three restored ledger concurrency tests, the investigation-token tests and the 7.9 acceptance tests (2,893 before those were added).
 
 **Windows (targeted runs only, Python 3.10.11, `super-semantics-vsl==0.4.0`)**
 

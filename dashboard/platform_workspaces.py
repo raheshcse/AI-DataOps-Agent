@@ -2,7 +2,8 @@
 
 Each is a thin shell that arranges renderers that already exist, so every earlier screen keeps working:
 
-* **DataOps Assistant**: Conversation (new), Tools and pipelines, Execution history, Results and reports, Governance agent.
+* **DataOps Assistant**: Conversation, Tools and pipelines, Execution history, Results and reports.
+* **Governance Agent**: its own page under Control & Assurance (read-only).
 * **Operations Monitor**: Execution and Verification.
 * **Governed Actions & Audit**: exactly two views, Action Monitor and VerbaLedger Explorer.
 
@@ -45,7 +46,7 @@ def choose_view(key: str, views: Sequence[str]) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ DataOps Assistant
-ASSISTANT_VIEWS = ("Conversation", "Tools and pipelines", "Execution history", "Results and reports", "Governance agent")
+ASSISTANT_VIEWS = ("Conversation", "Tools and pipelines", "Execution history", "Results and reports")
 
 
 def render_reports(client: Any, search: str = "") -> None:
@@ -94,10 +95,17 @@ def render_assistant(client: Any, search: str = "") -> None:
         render_dataops_tools(client, search)
     elif view == "Execution history":
         render_dataops_history(client, search)
-    elif view == "Results and reports":
-        render_reports(client, search)
     else:
-        render_verba_agent(client, search)
+        render_reports(client, search)
+
+
+def render_governance_agent(client: Any, search: str = "") -> None:
+    """The read-only Governance Agent as its own page (it was a DataOps Assistant tab before). Same renderer, no new access."""
+    st.markdown("### Governance oversight")
+    st.caption("The Governance Agent watches the control layer: it reads the VerbaLedger, governance decisions, approvals, "
+               "operation records, recovery governance and audit traces. It is read-only, holds no write credential, and "
+               "cannot approve, execute or verify anything.")
+    render_verba_agent(client, search)
 
 
 # ------------------------------------------------------------------------------------------------ Operations Monitor

@@ -507,6 +507,25 @@ PINNED_STATE_CHANGING_ROUTES = {
     # Milestone 7.4: propose through the Governance Gateway (operation:propose, held by no role until OD6-03/OD6-04).
     # It carries no authority, and there is deliberately no HTTP route that starts execution.
     ("POST", "/operations"),
+    ("POST", "/operations/remediation"),            # propose-only: requires operation:propose, held by no role; never executes
+    ("POST", "/operations/remediation/preview"),    # read-only preview (operation:read); records nothing
+    # Phase 8.6 (assistant governance bookkeeping): admit/complete record an invocation decision in the outbox. Neither executes,
+    # approves, proposes or edits anything; both grant no permission and the capability's own permission is checked server-side.
+    # Reviewed and pinned here on purpose: any further write route still fails this test.
+    ("POST", "/assistant/invocations/admit"), ("POST", "/assistant/invocations/{decision_id}/complete"),
+    # Phase 9.3 (Ecommerce diagnostics, inert until Phase 9.6): start a read-only run for an ALREADY ADMITTED decision, and cancel the caller's
+    # own run. Both require investigation:run AND the exact investigation_runner role; neither executes, approves, proposes or edits anything.
+    ("POST", "/ecommerce/diagnostics/{tool}"), ("POST", "/ecommerce/diagnostics/runs/{run_id}/cancel"),
+    # Phase 9.9 (owner-requested integration, reviewed and pinned on purpose): one question -> the deterministic LangGraph workflow, which can only
+    # admit and run the eight read-only Class A tools through the existing governance and the isolated service. Same exact-role guard; it proposes,
+    # approves and remediates nothing, and answers `not_available` while no Ecommerce capability is registered.
+    ("POST", "/ecommerce/investigations"),
+    # Phase 10.1 (the central assistant service, reviewed and pinned on purpose): conversation bookkeeping under the caller's own verified
+    # subject. The message route answers from backend reads made AS THE CALLER and can start only the existing read-only investigation; it never
+    # executes, submits, approves, cancels or edits an operation. DELETE clears (archives and blanks) the caller's own conversation.
+    ("POST", "/assistant/conversations"), ("POST", "/assistant/conversations/{conversation_id}/messages"),
+    ("POST", "/assistant/conversations/{conversation_id}/messages/{message_id}/draft"),
+    ("DELETE", "/assistant/conversations/{conversation_id}"),
 }
 
 
@@ -516,8 +535,9 @@ def _state_changing(routes) -> list[tuple[str, str]]:
 
 
 def test_t18_the_set_of_state_changing_http_routes_is_pinned_and_none_executes_recovery_except_resume():
-    from app.api.v1.routes import approvals, gateway, incidents, operations, recoveries, simulator, tickets
-    found = [r for module in (approvals, incidents, operations, gateway, recoveries, simulator, tickets)
+    from app.api.v1.routes import (approvals, assistant, assistant_conversations, ecommerce, ecommerce_investigations, gateway, incidents,
+                                   operations, recoveries, simulator, tickets)
+    found = [r for module in (approvals, assistant, assistant_conversations, ecommerce, ecommerce_investigations, incidents, operations, gateway, recoveries, simulator, tickets)
              for r in _state_changing(module.router.routes)]
     assert len(found) == len(set(found)), found   # each route registered exactly once
     assert set(found) == PINNED_STATE_CHANGING_ROUTES

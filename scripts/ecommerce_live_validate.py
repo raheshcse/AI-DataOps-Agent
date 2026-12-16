@@ -280,8 +280,9 @@ def main(argv: list[str] | None = None, *, target: Any = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
     if target is None:
         from app.agent.mcp_client import default_server_params
+        from app.db.child_env import child_environment
 
-        target = default_server_params("app.mcp_server.ecommerce")
+        target = default_server_params("app.mcp_server.ecommerce", env=child_environment())
     report = new_report()
     try:
         asyncio.run(validate(target, report))

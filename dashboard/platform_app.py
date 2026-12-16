@@ -12,6 +12,7 @@ The two Phase 10 apps (Operations Dashboard, VerbaLedger Explorer) are untouched
 
 from __future__ import annotations
 
+from html import escape
 from typing import Callable
 
 import streamlit as st
@@ -24,7 +25,7 @@ from dashboard.tokens import BRAND, DARK, LIGHT
 from dashboard.platform_governance import render_approvals
 from dashboard.platform_ledger import render_environments, render_settings
 from dashboard.platform_sections import render_overview
-from dashboard.platform_workspaces import render_assistant, render_audit, render_operations
+from dashboard.platform_workspaces import render_assistant, render_audit, render_governance_agent, render_operations
 
 # (key, label, material icon, group, subtitle). ``key`` is stable: deep links and tests use it, labels are what people read.
 SECTIONS: tuple[tuple[str, str, str, str, str], ...] = (
@@ -34,10 +35,12 @@ SECTIONS: tuple[tuple[str, str, str, str, str], ...] = (
      "Ask about pipelines, incidents, operations and governance; start the read-only investigation agent"),
     ("operations", "Operations Monitor", ":material/play_circle:", "Platform",
      "Operation lifecycle, execution status, errors, uncertain outcomes and independent verification"),
-    ("approvals", "Approvals", ":material/task_alt:", "Governance",
+    ("approvals", "Approvals", ":material/task_alt:", "Control & Assurance",
      "The approval queue, what each request binds, and decisions by authorised approvers"),
-    ("audit", "Governed Actions & Audit", ":material/shield:", "Governance",
+    ("audit", "Governed Actions & Audit", ":material/shield:", "Control & Assurance",
      "Action Monitor and the VerbaLedger Explorer: decisions, approvals and tamper-evident evidence"),
+    ("governance_agent", "Governance Agent", ":material/verified_user:", "Control & Assurance",
+     "The read-only governance agent: ledger integrity, governance decisions, approvals and operation traces"),
     ("environments", "Environments", ":material/dns:", "System",
      "Registered environments, their classification and write restrictions"),
     ("settings", "Settings", ":material/settings:", "System",
@@ -45,12 +48,12 @@ SECTIONS: tuple[tuple[str, str, str, str, str], ...] = (
 )
 RENDERERS: dict[str, Callable[..., None]] = {
     "overview": render_overview, "assistant": render_assistant, "operations": render_operations,
-    "approvals": render_approvals, "audit": render_audit, "environments": render_environments,
+    "approvals": render_approvals, "audit": render_audit, "governance_agent": render_governance_agent, "environments": render_environments,
     "settings": render_settings,
 }
 # Pre-7.8 deep links keep working: (section, the view key that section uses, the view to open).
 LEGACY: dict[str, tuple[str, str | None, str | None]] = {
-    "dataops": ("assistant", "assistant_view", "Tools and pipelines"), "verba": ("assistant", "assistant_view", "Governance agent"),
+    "dataops": ("assistant", "assistant_view", "Tools and pipelines"), "verba": ("governance_agent", None, None),
     "governance": ("audit", "audit_view", "Action Monitor"), "execution": ("operations", "operations_view", "Execution"),
     "verification": ("operations", "operations_view", "Verification"), "ledger": ("audit", "audit_view", "VerbaLedger Explorer"),
 }
@@ -105,7 +108,7 @@ def sidebar(active: str) -> str | None:
     for key, label, icon, section_group, _ in SECTIONS:
         if section_group != group:
             group = section_group
-            st.sidebar.markdown(f'<div class="vsl-nav-group">{group}</div>', unsafe_allow_html=True)
+            st.sidebar.markdown(f'<div class="vsl-nav-group">{escape(group.upper())}</div>', unsafe_allow_html=True)
         if st.sidebar.button(label, key=f"nav_{key}", icon=icon, use_container_width=True,
                              type="primary" if key == active else "secondary"):
             clicked = key
@@ -120,7 +123,7 @@ def header(active: str, client, alerts: int) -> None:
     with left:
         topbar(label, subtitle, crumbs=(BRAND.name, group, label),
                user={"initials": BRAND.short[:2], "name": "Platform operator",
-                     "role": "Read-only token" if client.has_token else "No token configured"})
+                     "role": "Read-only access"})
     with right:
         search_col, bell_col, theme_col = st.columns([5, 2, 2], vertical_alignment="bottom")
         with search_col:
@@ -180,12 +183,10 @@ def main() -> None:
         for key in [k for k in st.session_state if str(k).startswith("vsl_cache_")] + ["vsl_alerts_value"]:
             st.session_state.pop(key, None)
         st.rerun()
-    st.sidebar.caption(f"API: {client.base_url}")
-    st.sidebar.caption("Token: " + ("configured" if client.has_token else "NOT configured"))
 
     if not client.has_token:
-        st.warning("No platform token is configured, so every request will be refused with 401. Set PLATFORM_API_TOKEN "
-                   "(or start the stack with `python -m scripts.dev_stack`, which sets it for you).", icon=":material/key_off:")
+        st.warning("Access to the platform service is not set up, so requests will be refused. "
+                   "Ask the platform administrator to complete the setup.", icon=":material/lock:")
 
     header(active, client, alert_count(client))
     RENDERERS[active](client, st.session_state.get(SEARCH_KEY, ""))

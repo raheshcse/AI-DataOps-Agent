@@ -65,6 +65,10 @@ class Services:
     operations: OperationRecordStore | None = None   # Phase 7: operation records (same database as ``store``)
     idempotency: IdempotencyStore | None = None      # Phase 7: stored responses for Idempotency-Key (migration 4)
     gateway: Any = None                              # Phase 7 milestones 7.4-7.7: GatewayServices (fail-closed adapters)
+    assistant_governance: Any = None                 # Phase 8.6: AssistantGovernance (needs the Gateway's ledger service)
+    assistant: Any = None                            # Phase 10.1: AssistantRuntime (durable conversations + the one model boundary)
+    diagnostic_runs: Any = None                      # Phase 9.3: DiagnosticRunStore (migration 6)
+    ecommerce_diagnostics: Any = None                # Phase 9.3: EcommerceDiagnostics; None unless explicitly enabled (inert by default)
     notes: dict[str, str] = field(default_factory=dict)
 
 
@@ -117,6 +121,14 @@ def build_services(environ: Mapping[str, str] | None = None, settings: Settings 
                         app_env=settings.app_env, auth_status=auth_status, ticket_status=ticket_status, notes=notes,
                         operations=OperationRecordStore(database), idempotency=IdempotencyStore(database))
 
+    # --- Phase 10.1: the central assistant (durable conversations; the language model is OFF unless ASSISTANT_LLM_ENABLED and a key are set)
+    try:
+        from app.assistant.runtime import build_runtime
+
+        services.assistant = build_runtime(database, env, settings)
+    except Exception as exc:  # noqa: BLE001 - the assistant is optional; every other route is unaffected
+        notes["assistant"] = "unavailable:" + type(exc).__name__
+
     # --- governance + approval + recovery (each step may disable recovery, with a reason)
     try:
         recorder = GovernanceRecorder(open_ledger(env.get("GOVERNANCE_LEDGER_PATH") or None, env=env))
@@ -163,8 +175,44 @@ def _build_gateway(services: Services, env: Any, recorder: GovernanceRecorder, a
 
         services.gateway = build_production_gateway(env=env, recorder=recorder, approvals=approvals, database=database,
                                                     operations=services.operations)
+        from app.assistant_gov.service import AssistantGovernance, StoreProbe
+
+        services.assistant_governance = AssistantGovernance(services.gateway.ledger, StoreProbe(services.store), recorder=recorder)
+        _build_ecommerce(services, env, database)
     except Exception as exc:  # noqa: BLE001 - the Gateway stays off; everything else keeps working
         services.notes["gateway"] = "gateway_unavailable:" + type(exc).__name__
+
+
+def _build_ecommerce(services: Services, env: Any, database: OperationsDatabase) -> None:
+    """Phase 9.3. The run store always exists (and interrupted runs are reconciled). The service client and the dispatch signer exist ONLY
+    when ``ECOMMERCE_SERVICE_ENABLED=1`` AND every certificate and key file is present; otherwise ``services.ecommerce_diagnostics`` stays
+    None and the routes answer 503. Enabling is a deliberate owner action (Phase 9.6 onward); nothing in the code or in a default
+    configuration turns it on, and no authorisation can be issued without an admitted decision anyway."""
+    from app.persistence.diagnostic_runs import DiagnosticRunStore
+
+    try:
+        services.diagnostic_runs = DiagnosticRunStore(database)
+        services.diagnostic_runs.reconcile_interrupted()      # only runs already past their deadline (they cannot still be running)
+        services.diagnostic_runs.run_maintenance()            # expiry + retention once at start; the lifespan task repeats it
+    except Exception as exc:  # noqa: BLE001
+        services.notes["diagnostic_runs"] = "unavailable:" + type(exc).__name__
+        return
+    if (env.get("ECOMMERCE_SERVICE_ENABLED") or "").strip() != "1":
+        return
+    try:
+        from pathlib import Path
+
+        from app.assistant_gov.invocation_auth import InvocationSigner
+        from app.integrations.ecommerce_service_client import EcommerceServiceClient, build_ssl_context
+        from app.services.ecommerce_diagnostics import EcommerceDiagnostics
+
+        signer = InvocationSigner.from_pem(Path(env["ECOMMERCE_IA_SIGNING_KEY"]).read_bytes())
+        ctx = build_ssl_context(env["ECOMMERCE_SERVICE_SERVER_CERT"], env["ECOMMERCE_SERVICE_CLIENT_CERT"], env["ECOMMERCE_SERVICE_CLIENT_KEY"])
+        client = EcommerceServiceClient(port=int(env.get("ECOMMERCE_SERVICE_PORT") or 8765), ssl_context=ctx)
+        services.assistant_governance.enable_dispatch_authorisation(signer)
+        services.ecommerce_diagnostics = EcommerceDiagnostics(services.diagnostic_runs, services.assistant_governance, client)
+    except Exception as exc:  # noqa: BLE001 - stays off; a type name only
+        services.notes["ecommerce_diagnostics"] = "unavailable:" + type(exc).__name__
 
 
 def _reconcile_operations(services: Services) -> None:

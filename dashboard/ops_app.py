@@ -82,8 +82,6 @@ page = st.sidebar.radio("Page", PAGES, key="page", format_func=lambda p: NAV_LAB
 if st.sidebar.button("Refresh data", key="refresh"):
     for key in ("loaded", "decision_result", "submitted"):
         st.session_state.pop(key, None)
-st.sidebar.caption(f"API: {client.base_url}")
-st.sidebar.caption("Token: " + ("configured" if client.has_token else "NOT configured"))
 data = loaded()
 if not data.available and data.problem is not None and page != "System status":
     show_problem(data.problem, "incidents")
@@ -774,4 +772,4 @@ else:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     for w in warnings:
         st.warning(w)
-    st.caption(f"API base URL: {client.base_url} - token: {'configured' if client.has_token else 'not configured'} (value never shown)")
+    st.caption("Connection details and credentials are not shown in this interface.")

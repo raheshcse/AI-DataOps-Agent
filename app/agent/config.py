@@ -98,5 +98,19 @@ def load_agent_config(**overrides: object) -> AgentConfig:
         "llm_timeout_seconds": env.llm_timeout_seconds, "llm_max_retries": env.llm_max_retries,
         "max_incident_chars": env.max_incident_chars,
     }
+    # Phase 10.1: ONE canonical LLM configuration. LLM_* wins, then the documented deprecated aliases (see
+    # app/assistant/llm_settings.py). Timeout and retries are taken from the canonical names only, so the AGENT_* budgets keep
+    # their meaning unless the operator opts in to the canonical spelling.
+    from app.assistant.llm_settings import resolve_llm_settings
+
+    key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+    canonical = resolve_llm_settings(fallback_openai_key=key, fallback_openai_model=settings.openai_model)
+    values["model"] = canonical.model
+    if canonical.api_key is not None:
+        values["api_key"] = canonical.api_key
+    if canonical.sources.get("timeout_seconds", "").startswith("LLM_") and canonical.timeout_seconds is not None:
+        values["llm_timeout_seconds"] = canonical.timeout_seconds
+    if canonical.sources.get("max_retries", "").startswith("LLM_") and canonical.max_retries is not None:
+        values["llm_max_retries"] = canonical.max_retries
     values.update({k: v for k, v in overrides.items() if v is not None})
     return AgentConfig(**values)

@@ -262,7 +262,8 @@ def test_the_test_doubles_are_never_imported_by_application_code():
 
 def test_only_the_wiring_module_chooses_the_production_adapters():
     importers = sorted(p.relative_to(APP).as_posix() for p in APP.rglob("*.py") if "app.gateway.real" in _imports(_parse(p)))
-    assert importers == ["gateway/wiring.py"]
+    # wiring.py selects the adapters; writer/sqlserver.py, writer/executor.py and writer/executor_client.py are the real adapter modules and reuse real.py's prerequisite gate and forbidden-identity list.
+    assert importers == ["gateway/wiring.py", "writer/executor.py", "writer/executor_client.py", "writer/sqlserver.py"]
 
 
 def test_only_the_governed_path_calls_a_write_adapter():

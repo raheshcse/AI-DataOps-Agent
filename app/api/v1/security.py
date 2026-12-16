@@ -34,6 +34,10 @@ class ServicesProvider:
     def __init__(self, factory: Callable[[], Services]) -> None:
         self._factory, self._services = factory, None
 
+    def peek(self) -> Services | None:
+        """The services if they have already been built; never builds them (used by background upkeep)."""
+        return self._services
+
     def get(self) -> Services:
         if self._services is None:
             try:
@@ -72,6 +76,31 @@ def require(permission: str) -> Callable[..., Caller]:
         services.throttle.record_success(client)
         if permission not in api_permissions(identity.roles):
             raise ApiError(403, "forbidden", "You do not have permission for this operation.")
+        return Caller(identity, token)
+
+    return dependency
+
+
+def authenticated() -> Callable[..., Caller]:
+    """Authenticate the Bearer token WITHOUT requiring one named permission (Phase 8.6 assistant governance routes).
+
+    The caller's roles come only from the verified token. The route itself grants nothing: the governance service checks the
+    capability's own permission against this caller's own roles, so no role gains any permission through these routes."""
+    async def dependency(request: Request, services: Services = Depends(get_services)) -> Caller:
+        client = request.client.host if request.client else "unknown"
+        wait = services.throttle.retry_after(client)
+        if wait is not None:
+            raise ApiError(429, "rate_limited", "Too many failed authentication attempts. Try again later.",
+                           headers={"Retry-After": str(wait)})
+        token = _bearer(request)
+        challenge = {"WWW-Authenticate": "Bearer"}
+        if token is None:
+            raise ApiError(401, "unauthenticated", "Authentication is required.", headers=challenge)
+        identity = services.authenticator.authenticate(token)
+        if identity is None:
+            services.throttle.record_failure(client)
+            raise ApiError(401, "unauthenticated", "Authentication failed.", headers=challenge)
+        services.throttle.record_success(client)
         return Caller(identity, token)
 
     return dependency

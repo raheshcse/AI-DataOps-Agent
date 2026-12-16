@@ -28,6 +28,7 @@ from __future__ import annotations
 import uuid
 import httpx
 
+from app.assistant_gov import registry as _registry
 from dashboard.http_core import HttpCore, Problem, Result, seg
 
 # ``Problem.code`` when start_investigation is called without a configured investigation token (fail closed).
@@ -49,10 +50,18 @@ def new_idempotency_key() -> str:
 
 
 class PlatformClient:
+    IS_PLATFORM_CLIENT = True   # a class attribute (not an instance lookup), so duck-typed fakes are never mistaken for it
+
     def __init__(self, base_url: str, token: str | None, *, http: httpx.Client | None = None, timeout: float = 10.0,
                  investigate_token: str | None = None) -> None:
         self._core = HttpCore(base_url, token, prefixes=PREFIXES, methods=METHODS, http=http, timeout=timeout)
         self._investigate_token = investigate_token or None  # private; used only by start_investigation
+        # Phase 8.5-8.6: a second core that can reach ONLY the governance routes, sharing the same tokens and HTTP client.
+        self._gov_core = HttpCore(base_url, token, prefixes=("/assistant/invocations",), methods=("POST",), http=self._core._http,
+                                  timeout=timeout)
+        # Phase 10.1: a third core that can reach ONLY the central assistant service's conversation routes (the server owns the intelligence).
+        self._conv_core = HttpCore(base_url, token, prefixes=("/assistant/conversations",), methods=("GET", "POST", "DELETE"),
+                                   http=self._core._http, timeout=max(timeout, 45.0))
         self.base_url = self._core.base_url
 
     def __repr__(self) -> str:  # never includes a token
@@ -65,6 +74,58 @@ class PlatformClient:
     @property
     def has_investigate_token(self) -> bool:
         return bool(self._investigate_token)
+
+    # ------------------------------------------------------------------ governed dispatch (Phase 8.5-8.6)
+    def invoke(self, capability: "_registry.Capability", args: dict) -> Result:
+        """Perform ONE registered, enabled Class A capability. Only :class:`dashboard.assistant.dispatcher.GovernedDispatcher` calls this,
+        after the registry, schema and the backend's governance admission all passed. The method, path and query come from the
+        REGISTRY (never from a caller or a model); the identity is the one the capability names, and there is no fallback to another."""
+        if _registry.get(capability.id) is not capability or capability.cls is not _registry.AutonomyClass.A or not capability.enabled:
+            raise ValueError("not an executable registered capability")
+        method, path, query = _registry.build_request(capability, args)
+        token = None
+        if capability.token_role == "investigation":
+            if not self._investigate_token:
+                return Result(problem=Problem(kind="not_configured", code=INVESTIGATE_TOKEN_MISSING,
+                                              message="No investigation token is configured for this interface, so nothing was sent."))
+            token = self._investigate_token
+        return self._core.request(method, path, params=query, token=token, timeout=capability.timeout_seconds)
+
+    def _gov_token(self, role: str) -> tuple[str | None, Result | None]:
+        if role == "investigation":
+            if not self._investigate_token:
+                return None, Result(problem=Problem(kind="not_configured", code=INVESTIGATE_TOKEN_MISSING,
+                                                    message="No investigation token is configured."))
+            return self._investigate_token, None
+        return None, None
+
+    def governance_admit(self, body: dict, *, role: str) -> Result:
+        """Ask the backend to admit one invocation, with the SAME identity the capability will use (so the backend judges that identity)."""
+        token, failure = self._gov_token(role)
+        return failure or self._gov_core.request("POST", "/assistant/invocations/admit", json=body, token=token)
+
+    def governance_complete(self, decision_id: str, body: dict, *, role: str) -> Result:
+        token, failure = self._gov_token(role)
+        return failure or self._gov_core.request("POST", f"/assistant/invocations/{seg(decision_id)}/complete", json=body, token=token)
+
+    # ------------------------------------------------------------------ the central assistant service (Phase 10.1)
+    def assistant_new_conversation(self) -> Result:
+        return self._conv_core.request("POST", "/assistant/conversations", json={})
+
+    def assistant_send_message(self, conversation_id: str, content: str, *, idempotency_key: str) -> Result:
+        """One message to the server-side assistant. The server answers from backend data; nothing is executed by this call."""
+        return self._conv_core.request("POST", f"/assistant/conversations/{seg(conversation_id)}/messages", json={"content": content},
+                                       headers={"Idempotency-Key": idempotency_key})
+
+    def assistant_draft_decision(self, conversation_id: str, message_id: str, action: str) -> Result:
+        """Confirm or discard an incident DRAFT the assistant showed. The server reads the draft from its own stored message."""
+        return self._conv_core.request("POST", f"/assistant/conversations/{seg(conversation_id)}/messages/{seg(message_id)}/draft", json={"action": action})
+
+    def assistant_history(self, conversation_id: str, *, limit: int = 50, offset: int = 0) -> Result:
+        return self._conv_core.get(f"/assistant/conversations/{seg(conversation_id)}", limit=limit, offset=offset)
+
+    def assistant_clear(self, conversation_id: str) -> Result:
+        return self._conv_core.request("DELETE", f"/assistant/conversations/{seg(conversation_id)}")
 
     # ------------------------------------------------------------------ platform health
     def health(self) -> Result:
@@ -144,6 +205,11 @@ class PlatformClient:
 
     def incident_report(self, incident_id: str) -> Result:
         return self._core.get(f"/incidents/{seg(incident_id)}/report")
+
+    def remediation_findings(self, incident_id: str) -> Result:
+        """Read-only: the structured findings the backend derives from this incident's latest completed investigation. It
+        proposes, submits and records nothing; the human-triggered submit path is a separate client."""
+        return self._core.get(f"/incidents/{seg(incident_id)}/remediation-findings")
 
     def start_investigation(self, incident_id: str, *, idempotency_key: str | None = None) -> Result:
         """Ask the backend to run the read-only investigation agent for one incident (202, background). Sent once and

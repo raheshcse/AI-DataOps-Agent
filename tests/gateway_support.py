@@ -140,7 +140,7 @@ class GatewayEnv:
 def make_gateway_env(tmp_path: Path, *, registry: EnvironmentRegistry | None = None, policy: PolicySet = PSET_000001,
                      name: str = "g", writer_mode: str = "normal", verifier_mode: str = "normal",
                      writer_identity: str = "svc-dataops-writer-sim", verifier_identity: str = "svc-dataops-verifier-sim",
-                     writer: Any = None, verifier: Any = None, delay_seconds: float = 0.0) -> GatewayEnv:
+                     writer: Any = None, verifier: Any = None, delay_seconds: float = 0.0, signer: Any = None) -> GatewayEnv:
     base = make_env(tmp_path, name=name)
     database = OperationsDatabase(tmp_path / f"{name}-operations.sqlite3")
     database.migrate()
@@ -154,7 +154,7 @@ def make_gateway_env(tmp_path: Path, *, registry: EnvironmentRegistry | None = N
     gateway = GovernanceGateway(governed=governed, approvals=base.approvals, operations=operations, ledger=ledger,
                                 registry=registry or gateway_registry(), policy=policy)
     target = SimulatedTargetDatabase(TargetRef(ENV_ID, DB, SCHEMA, TABLE), KEY, SEED_ROWS)
-    signer = GrantSigner(b"test-grant-key-" + b"g" * 32)
+    signer = signer or GrantSigner(b"test-grant-key-" + b"g" * 32)
     writer = writer or SimulatedWriteAdapter(target, signer, identity=writer_identity, mode=writer_mode,
                                              delay_seconds=delay_seconds)
     verifier = verifier or SimulatedReadOnlyVerifier(target, identity=verifier_identity, mode=verifier_mode)

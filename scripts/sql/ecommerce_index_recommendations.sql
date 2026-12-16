@@ -1,0 +1,57 @@
+-- =====================================================================================================================
+-- dataops_ecommerce_demo: INDEX RECOMMENDATIONS FOR OWNER / DBA REVIEW.   THIS FILE IS NOT APPLIED BY ANY SCRIPT OR TEST.
+--
+-- Every line below is a comment on purpose: nothing in this file runs until a DBA reads it, picks entries and removes the
+-- comment markers on those entries only. The diagnostics service identity (dq_reader) has NO permission to create indexes
+-- and must never be given it. A DBA applies these as an administrator, once, outside the agent, after a backup.
+--
+-- Evidence level (be honest about it): the tables are created without keys or indexes (app/db/ecommerce_schema.py). The
+-- diagnostic statements look rows up by these columns, so an index is expected to help, but NO SQL Server execution plan or
+-- timing has been measured. Before applying: run the live diagnostics once (docs/phase9-owner-actions.md), capture the
+-- actual plans and durations, apply ONE index, and compare. Measurements on synthetic SQLite data are in docs/phase9-performance.md
+-- and are not evidence of SQL Server behaviour.
+--
+-- Write overhead: these tables are loaded once from an extract and then read. Each index adds storage and slows every later
+-- bulk load / reload of that table, and the reload scripts (scripts/import_olist_dataset.py) should drop and re-create or
+-- load before indexing. Indexes are NONCLUSTERED and NOT unique because the data is known to contain duplicate keys that the
+-- diagnostics exist to count; a UNIQUE index would refuse the very rows being measured.
+-- =====================================================================================================================
+--
+-- -- USE [dataops_ecommerce_demo];      -- the ONLY database in scope; never dataops_sim, dataops_sim_test or dataops_demo_test
+--
+-- 1. ecom_orders(order_id)               helps: every child -> parent check (OLIST-002, ECOM-FK-PAYMENTS-ORDERS, ECOM-FK-REVIEWS-ORDERS),
+--                                        ECOM-DQ-PAY-MISSING, ECOM-DQ-ORD-NO-ITEMS, ECOM-UQ-ORDERS.   extra: ~ (rows x 40 bytes)
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_orders_order_id ON dbo.[ecom_orders] ([order_id]);
+--
+-- 2. ecom_orders(customer_id)            helps: OLIST-001 (orders -> customers).
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_orders_customer_id ON dbo.[ecom_orders] ([customer_id]);
+--
+-- 3. ecom_customers(customer_id)         helps: OLIST-001, ECOM-UQ-CUSTOMERS.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_customers_customer_id ON dbo.[ecom_customers] ([customer_id]);
+--
+-- 4. ecom_products(product_id)           helps: OLIST-003, ECOM-UQ-PRODUCTS.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_products_product_id ON dbo.[ecom_products] ([product_id]);
+--
+-- 5. ecom_sellers(seller_id)             helps: OLIST-004, ECOM-UQ-SELLERS.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_sellers_seller_id ON dbo.[ecom_sellers] ([seller_id]);
+--
+-- 6. ecom_order_items(order_id)          helps: OLIST-002, ECOM-DQ-ORD-NO-ITEMS, ECOM-DQ-PAY-MISMATCH (grouped by order).
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_order_items_order_id ON dbo.[ecom_order_items] ([order_id]);
+--
+-- 7. ecom_order_payments(order_id)       helps: ECOM-FK-PAYMENTS-ORDERS, ECOM-DQ-PAY-MISSING, ECOM-DQ-PAY-MISMATCH.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_order_payments_order_id ON dbo.[ecom_order_payments] ([order_id]);
+--
+-- 8. ecom_order_reviews(order_id)        helps: ECOM-FK-REVIEWS-ORDERS.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_order_reviews_order_id ON dbo.[ecom_order_reviews] ([order_id]);
+--
+-- 9. ecom_geolocation(geolocation_zip_code_prefix)   helps: ECOM-DQ-GEO-CUST-ZIP, ECOM-DQ-GEO-SELL-ZIP, ECOM-DQ-GEO-ZIP-STATE. The
+--                                        geolocation table is the largest (about a million rows in the Olist extract), so this is
+--                                        the entry most likely to matter and the one to try first.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_geolocation_zip ON dbo.[ecom_geolocation] ([geolocation_zip_code_prefix]);
+--
+-- 10. ecom_category_translation(product_category_name)   helps: ECOM-DQ-CAT-UNMATCHED. Tiny table; included for completeness only.
+-- -- CREATE NONCLUSTERED INDEX ix_ecom_category_translation_name ON dbo.[ecom_category_translation] ([product_category_name]);
+--
+-- To undo an entry:  -- DROP INDEX ix_ecom_geolocation_zip ON dbo.[ecom_geolocation];
+-- To see whether SQL Server would suggest anything itself (read-only, run by a DBA):
+-- -- SELECT TOP (20) * FROM sys.dm_db_missing_index_details;

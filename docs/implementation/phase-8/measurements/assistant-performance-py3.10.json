@@ -1,0 +1,47 @@
+{
+  "python": "3.10.20",
+  "machine": "x86_64",
+  "registry_lookup": {
+    "n": 20000,
+    "median_ms": 0.0,
+    "p95_ms": 0.0,
+    "max_ms": 0.039
+  },
+  "argument_validation": {
+    "n": 20000,
+    "median_ms": 0.002,
+    "p95_ms": 0.003,
+    "max_ms": 0.257
+  },
+  "registry_digest": {
+    "n": 500,
+    "median_ms": 1.212,
+    "p95_ms": 1.857,
+    "max_ms": 80.181
+  },
+  "_note": "dispatch measured with the per-subject cap lifted; capability caps are rotated across all read capabilities",
+  "governed_dispatch_full_cycle": {
+    "n": 300,
+    "median_ms": 49.674,
+    "p95_ms": 76.003,
+    "max_ms": 150.71
+  },
+  "class_d_denial_recorded": {
+    "n": 300,
+    "median_ms": 5.58,
+    "p95_ms": 6.622,
+    "max_ms": 10.915
+  },
+  "outbox_throughput": {
+    "events": 2000,
+    "enqueue_per_second": 32990,
+    "deliver_per_second": 24,
+    "delivered": 2300
+  },
+  "result_bounding_near_limit": {
+    "n": 500,
+    "median_ms": 0.316,
+    "p95_ms": 0.389,
+    "max_ms": 0.707
+  }
+}

@@ -56,3 +56,13 @@ run or states that it is not.
 ## Items deliberately not changed
 
 `.env`, `DB_NAME`, `RECOVERY_TARGET_ALLOWLIST`, the running stack, existing SQLite stores and the ledger, and any database.
+
+
+## Phase 9 (Ecommerce diagnostics) readiness, 2026-12-13
+| Level | Status |
+|---|---|
+| Implemented | isolated read-only service, signed one-shot authorisations, governed dispatch, 8 tools, profiling, synthetic scale, LangGraph investigation workflow and route, Windows ACL / pin / acceptance scripts |
+| Offline-tested | yes (see docs/testing-and-verification.md); stand-in service, SQLite, ACL model |
+| Windows-verified | **no** (nothing has been executed on Windows by the engineering work; owner has reported ACL and SQL permission state, not re-verified here) |
+| Live-SQL-verified | **no** |
+| Production-ready | **no**: needs the owner decisions in docs/phase9-acceptance.md (registry approval, event-code ratification, service start) and a fully passing live acceptance |

@@ -125,7 +125,7 @@ def test_migration_5_defines_its_protective_triggers(tmp_path):
         names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
     assert {"trg_grants_single_use", "trg_grants_fields_fixed", "trg_outbox_event_fixed", "trg_outbox_delivered_final",
             "trg_grants_no_delete", "trg_outbox_no_delete", "trg_ledger_mode_no_delete"} <= names
-    assert env.database.schema_version() == 5
+    assert env.database.schema_version() == 8      # Phase 9.3: migration 7 (cancel_requested_at) is the latest; migration 6 (diagnostic_runs) is unchanged
 
 
 def test_an_outbox_event_holds_codes_only():

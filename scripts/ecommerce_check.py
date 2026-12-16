@@ -17,6 +17,7 @@ import sys
 from mcp import Client
 
 from app.agent.mcp_client import default_server_params
+from app.db.child_env import child_environment
 from app.ecommerce.target import SERVER_NAME
 from scripts._common import EXIT_CHECK_FAILED, EXIT_OK, run_cli
 
@@ -34,7 +35,7 @@ def _list_only() -> int:
 
 
 async def _run(verify: bool) -> int:
-    async with Client(default_server_params(MODULE), read_timeout_seconds=60) as client:
+    async with Client(default_server_params(MODULE, env=child_environment()), read_timeout_seconds=60) as client:
         tools = (await client.list_tools()).tools
         print(f"{SERVER_NAME}: {len(tools)} tool(s)")
         for tool in sorted(tools, key=lambda t: t.name):

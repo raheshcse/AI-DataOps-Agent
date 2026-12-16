@@ -83,3 +83,7 @@ the explicit, idempotent import route.
 
 See also the earlier per-phase notes: [agent.md](agent.md), [diagnostics.md](diagnostics.md), [mcp-server.md](mcp-server.md),
 [simulation.md](simulation.md), [vsl-governance.md](vsl-governance.md).
+
+
+## Governed Ecommerce investigations (Phase 9.9)
+`app/agent/investigation_workflow.py` (LangGraph, ten deterministic nodes) -> `app/services/governed_investigations.py` (the only ports: registry check, `AssistantGovernance.admit`, `EcommerceDiagnostics.start/execute`) -> isolated Ecommerce service over TLS 1.3 mutual TLS on loopback -> `dq_reader` read-only SQL. The older planner/executor agent keeps its separate direct MCP path; there is one orchestration path for the governed service.

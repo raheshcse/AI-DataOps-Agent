@@ -34,6 +34,24 @@ EVENT_CODES: dict[str, str] = {
     "EV-23": "protected_path_aborted", "EV-32": "ledger_degraded", "EV-33": "ledger_recovered",
 }
 SYSTEM_EVENTS = frozenset({"EV-32", "EV-33"})
+
+# PROVISIONAL assistant events (Phase 8.6, assessment section 11.4). Owner decision D-6 (the numbering) is NOT yet taken, so these
+# codes are INACTIVE: ``LedgerEvent.validate`` refuses them unless the owner sets ASSISTANT_EVENT_CODES_RATIFIED=1. They are a
+# separate table so the protected-path vocabulary above is byte-for-byte unchanged. They need a decision id, not an operation id.
+ASSISTANT_EVENT_CODES: dict[str, str] = {
+    "EV-A01": "agent_invocation_admitted", "EV-A02": "agent_invocation_denied", "EV-A03": "agent_invocation_completed",
+    "EV-A04": "agent_invocation_failed", "EV-A05": "agent_policy_lifecycle", "EV-A06": "agent_class_d_attempt",
+}
+ASSISTANT_RATIFIED_ENV = "ASSISTANT_EVENT_CODES_RATIFIED"
+
+
+def assistant_events_active(env: Mapping[str, str] | None = None) -> bool:
+    import os
+    return str((os.environ if env is None else env).get(ASSISTANT_RATIFIED_ENV, "")).strip() == "1"
+
+
+def event_outcome(code: str) -> str:
+    return EVENT_CODES.get(code) or ASSISTANT_EVENT_CODES.get(code, "")
 # Events that may be written before any operation exists: a refused proposal (EV-02) and the ledger-mode events.
 OPERATION_OPTIONAL = SYSTEM_EVENTS | {"EV-02"}
 _CODE = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
@@ -61,16 +79,19 @@ class LedgerEvent:
 
     @property
     def outcome(self) -> str:
-        return EVENT_CODES.get(self.event_code, "")
+        return event_outcome(self.event_code)
 
     def validate(self) -> None:
-        if self.event_code not in EVENT_CODES:
+        assistant = self.event_code in ASSISTANT_EVENT_CODES
+        if assistant and not assistant_events_active():
+            raise LedgerEventInvalid("assistant_event_codes_not_ratified")
+        if self.event_code not in EVENT_CODES and not assistant:
             raise LedgerEventInvalid("unknown_event_code")
         if not re.fullmatch(r"evt-[0-9a-f]{32}", self.event_id or ""):
             raise LedgerEventInvalid("invalid_event_id")
         if not isinstance(self.decision_id, str) or not _CODE.match(self.decision_id):
             raise LedgerEventInvalid("missing_decision_id")
-        if self.event_code not in OPERATION_OPTIONAL and not (isinstance(self.operation_id, str) and _CODE.match(self.operation_id)):
+        if self.event_code not in OPERATION_OPTIONAL and not assistant and not (isinstance(self.operation_id, str) and _CODE.match(self.operation_id)):
             raise LedgerEventInvalid("missing_operation_id")
         if self.caused_by is not None and not _CODE.match(str(self.caused_by)):
             raise LedgerEventInvalid("invalid_caused_by")

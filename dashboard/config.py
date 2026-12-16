@@ -94,3 +94,15 @@ def request_timeout() -> float:
 
 def max_incidents() -> int:
     return int(_num("DASHBOARD_MAX_INCIDENTS", 300, 20, 1000))
+
+
+def assistant_mode() -> str:
+    """``server``: the dashboard uses the central assistant service (``/api/v1/assistant/conversations``). Anything else (the default) keeps the
+    in-process assistant. Phase 10.1 opt-in; it changes where the intelligence runs, never what the assistant may do."""
+    return "server" if os.environ.get("PLATFORM_ASSISTANT_MODE", "").strip().lower() == "server" else "local"
+
+
+def assistant_shared_identity_acknowledged() -> bool:
+    """Server-mode assistant needs this explicit acknowledgement because the dashboard authenticates with ONE configured credential: every
+    person using the dashboard is the same conversation owner. It is a single-user DEVELOPMENT arrangement, not per-user isolation."""
+    return os.environ.get("PLATFORM_ASSISTANT_SHARED_IDENTITY", "").strip().lower() == "acknowledged"

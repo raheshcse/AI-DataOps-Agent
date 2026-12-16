@@ -15,6 +15,21 @@ from app.agent.report import failed_report, new_investigation_id
 from app.agent.safety import clean_incident
 
 
+class LivePlannerDisabled(Exception):
+    """A live (provider-backed) model was asked to plan against a profile that drives an MCP server directly (Phase 10.1).
+
+    The Ecommerce profile calls its stdio MCP server straight from the graph. That path is not routed through the governed admission
+    (mTLS, invocation authorisation, VSL gates) that the platform's assistant path uses, so a model-chosen tool call there is not
+    proven to pass those checks. Until the owner decides how live planning is to be admitted, it stays DISABLED. The deterministic offline
+    model and scripted test models are unaffected. There is deliberately no environment switch for this: lifting it is a reviewed code
+    change tied to an owner decision (see docs/phase10-1-assistant-service.md, "Ecommerce governance boundary").
+    """
+
+
+LIVE_PLANNER_MESSAGE = ("A live language model may not plan Ecommerce tool calls directly: that path does not go through the governed admission "
+                        "checks. Use --offline, or the governed assistant path. (Owner decision required before this can be enabled.)")
+
+
 async def investigate(incident: str, *, config: AgentConfig, llm: ChatModel, mcp_target: Any = None,
                       progress: Callable[[str], None] | None = None, profile: AgentProfile | None = None) -> InvestigationReport:
     """Investigate an incident and return the structured report.
@@ -23,6 +38,8 @@ async def investigate(incident: str, *, config: AgentConfig, llm: ChatModel, mcp
     failure, tool failures, budgets) is reported inside the returned report, never raised.
     """
     text = clean_incident(incident, config.max_incident_chars)
+    if profile is not None and getattr(llm, "mode", None) == "live":
+        raise LivePlannerDisabled(LIVE_PLANNER_MESSAGE)         # fail closed: nothing was started, no model or tool was called
     investigation_id = new_investigation_id()
     say = progress or (lambda _m: None)
     try:
