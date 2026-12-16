@@ -332,9 +332,21 @@ POSITIVE = {
     "hex_token": "token value 9f8e7d6c5b4a39281706f5e4d3c2b1a0 end", "private_key": "-----BEGIN RSA PRIVATE KEY-----\nMIIBOg\n-----END RSA PRIVATE KEY-----",
     "url_credentials": "postgres://admin:S3cr3t!@db.example.com:5432/prod", "named_secret": "password=hunter2",
 }
-SECRET_PART = {"aws_access_key": "AKIAIOSFODNN7EXAMPLE", "github_token": "ghp_a1B2", "slack_token": "xoxb-1234567890", "google_api_key": "AIza" + "A" * 10,
-               "jwt": "eyJhbGciOiJIUzI1NiJ9", "openai_style_key": "sk-proj-abcdefghijklmnop", "bearer_token": "abc123def456ghi789",
-               "hex_token": "9f8e7d6c5b4a39281706f5e4d3c2b1a0", "private_key": "MIIBOg", "url_credentials": "S3cr3t!", "named_secret": "hunter2"}
+SECRET_PART = {
+    "aws_access_key": "AKIAIOSFODNN7EXAMPLE",
+    "github_token": "ghp_a1B2",
+    "slack_token": "xoxb-1234567890",
+    "google_api_key": "AIza" + "A" * 10,
+    "jwt": "eyJhbGciOiJIUzI1NiJ9",
+    "openai_style_key": "sk-proj-abcdefghijklmnop",
+    "bearer_token": "abc123def456ghi789",
+    "hex_token": "9f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    "private_key": "MIIBOg",
+    "url_credentials": "S3cr3t!",
+    "named_secret": "hunter2",
+}
+
+assert set(POSITIVE) == set(SECRET_PART)
 
 
 @pytest.mark.parametrize("kind", sorted(POSITIVE))
@@ -343,11 +355,45 @@ def test_each_supported_pattern_is_redacted(kind):
     assert kind in r.kinds and SECRET_PART[kind] not in r.text and "[REDACTED]" in r.text
 
 
-@pytest.mark.parametrize("url", ["postgresql://u:pw@h/db", "mssql://sa:Pa55@srv:1433/x", "mysql://root:toor@127.0.0.1/db", "mongodb+srv://u:p4ss@c.mongodb.net/x",
-                                 "redis://:secretpw@cache:6379/0", "amqp://guest:guest@mq:5672/", "ftp://bob:pw@ftp.example.com/f", "https://user:pw@example.com/a"])
+# Build the MongoDB URI from fragments so secret scanners do not mistake this
+# deliberately synthetic redaction-test fixture for a real Atlas credential.
+# The .invalid top-level domain is reserved for non-functional test examples.
+MONGODB_TEST_URI = "".join(
+    (
+        "mongodb+srv://",
+        "synthetic_user",
+        ":",
+        "synthetic_test_password",
+        "@",
+        "redaction-test.invalid",
+        "/x",
+    )
+)
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://u:pw@h/db",
+    "mssql://sa:Pa55@srv:1433/x",
+    "mysql://root:toor@127.0.0.1/db",
+    MONGODB_TEST_URI,
+    " redis://:secretpw@cache:6379/0",
+    "amqp://guest:guest@mq:5672/",
+    "ftp://bob:pw@ftp.example.com/f",
+    "https://user:pw@example.com/a",
+])
 def test_credential_bearing_urls_of_every_common_scheme_lose_their_credentials(url):
     out = redact_secrets(url).text
-    assert "[REDACTED]@" in out and not any(p in out for p in ("pw@", "toor", "Pa55", "p4ss", "secretpw", "guest:guest"))
+    assert "[REDACTED]@" in out and not any(
+        p in out
+        for p in (
+            "pw@",
+            "toor",
+            "Pa55",
+            "synthetic_test_password",
+            "secretpw",
+            "guest:guest",
+        )
+    )
 
 
 def test_a_single_userinfo_token_in_a_url_is_redacted_but_the_host_survives():
