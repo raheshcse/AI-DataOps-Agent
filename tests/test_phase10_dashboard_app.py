@@ -103,7 +103,7 @@ def test_rejected_token_is_explained_without_leaking_it(ui):
     runtime.set_override("ops", OpsClient("http://testserver/api/v1", "wrong-token-0123456789abcdefghij", http=e.client))
     at.run()
     assert any("Could not load incidents" in x.value for x in at.error) and "wrong-token" not in text_of(at)
-    assert "Token: configured" in text_of(at)
+    assert "Token: configured" not in text_of(at) and "testserver" not in text_of(at)   # closure: no credential or endpoint indicator
 
 
 # --------------------------------------------------------------------------------------------- incidents

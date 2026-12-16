@@ -34,7 +34,7 @@ from app.mcp_server.ecommerce.schemas import (
     RelationshipArg,
     TableArg,
 )
-from app.mcp_server.server import READ_ONLY, _RejectUnknownArguments
+from app.mcp_server.common import READ_ONLY, _RejectUnknownArguments
 
 logger = logging.getLogger("app.mcp_server.ecommerce")
 

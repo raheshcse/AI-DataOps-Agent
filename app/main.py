@@ -21,7 +21,9 @@ logger.addFilter(RedactionFilter())  # applies to records logged on this logger
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app_: FastAPI):
+    from app.services.diagnostic_maintenance import maintenance_lifespan
+
     # Phase 9: in production only, refuse to start on missing/unsafe configuration (names only in the error).
     validate_startup()
     # Logging setup must never stop the app from starting: /health has to stay up
@@ -30,7 +32,10 @@ async def lifespan(_: FastAPI):
         configure_logging(get_settings().log_level)
     except ValidationError:
         configure_logging("INFO")
-    yield
+    # Phase 9.3 follow-up D1: scheduled expiry and retention of Ecommerce diagnostic runs. It acts only on a service container that
+    # already exists (it never builds one) and is cancelled and awaited on shutdown.
+    async with maintenance_lifespan(app_, lambda: _api_v1.state.provider.peek()):
+        yield
 
 
 app = FastAPI(

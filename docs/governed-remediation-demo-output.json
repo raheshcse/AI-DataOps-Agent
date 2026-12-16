@@ -1,0 +1,113 @@
+{
+  "base_url": "http://127.0.0.1:8765",
+  "health": {
+    "status": "ok",
+    "version": "0.1.0"
+  },
+  "detect": {
+    "findings_from_stored_evidence": [
+      [
+        "9001",
+        "110.00",
+        "100.00"
+      ],
+      [
+        "9002",
+        "220.50",
+        "210.50"
+      ],
+      [
+        "9003",
+        "330.00",
+        "320.00"
+      ]
+    ]
+  },
+  "scenario_A": {
+    "planner_response": {
+      "status": 422,
+      "error": {
+        "reason": "target_not_configured"
+      }
+    },
+    "gateway_decision": {
+      "outcome": "BLOCK",
+      "state": "BLOCKED",
+      "risk_class": "CRITICAL",
+      "reasons": [
+        "risk_critical",
+        "environment_not_approved",
+        "protected_database"
+      ],
+      "approval_request_id": null
+    },
+    "approval_requests": 0,
+    "grant_issued": null,
+    "worker_executed": 0,
+    "database_statements_sent": 0,
+    "database_changed": false,
+    "ledger_events": [
+      "EV-01",
+      "EV-03",
+      "EV-04",
+      "EV-05",
+      "EV-08"
+    ],
+    "audit_status": "complete"
+  },
+  "scenario_B": {
+    "label": "SIMULATED: real governance and adapters over a test-double database driver; no SQL Server was touched",
+    "preview": [
+      {
+        "key": "9001",
+        "field": "total_amount",
+        "current": "110.00",
+        "proposed": "100.00"
+      }
+    ],
+    "submitted": {
+      "outcome": "REQUIRE_APPROVAL",
+      "state": "PENDING_APPROVAL",
+      "risk_class": "MODERATE"
+    },
+    "worker_before_approval_executed": 0,
+    "approved_state": "APPROVED",
+    "worker_outcome": [
+      {
+        "state": "SUCCEEDED",
+        "verification": "passed",
+        "audit": "complete"
+      }
+    ],
+    "second_worker_pass_executed": 0,
+    "changed_cells": [
+      "9001.total_amount: 110.00 -> 100.00"
+    ],
+    "update_statements": [
+      [
+        "TESTHOST\\dq_writer_test",
+        "UPDATE [dbo].[orders] SET [total_amount] = ? WHERE [order_id] = ? AND [total_amount] = ?"
+      ]
+    ],
+    "commits": 1,
+    "verifier_login_reads": [
+      "TESTHOST\\dq_verifier_test"
+    ],
+    "ledger_events": [
+      "EV-01",
+      "EV-03",
+      "EV-04",
+      "EV-05",
+      "EV-08",
+      "EV-14",
+      "EV-15",
+      "EV-16",
+      "EV-17",
+      "EV-18",
+      "EV-19"
+    ],
+    "audit_status": "complete",
+    "final_state": "SUCCEEDED",
+    "verification": "passed"
+  }
+}

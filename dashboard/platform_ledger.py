@@ -224,7 +224,7 @@ def render_settings(client: Any, search: str = "") -> None:
         st.markdown("### Connection")
         health = ui.cached("settings_health", lambda: client.health())
         ready = ui.cached("settings_ready", lambda: client.ready())
-        c.kv([("API base URL", client.base_url), ("Platform token", "configured" if client.has_token else "NOT configured"),
+        c.kv([("Access", "Read-only platform access"),
               ("Operations Dashboard", config.ops_dashboard_url()), ("VerbaLedger Explorer", config.ledger_explorer_url())])
         if health.ok and isinstance(health.data, dict):
             c.kv([("API status", health.data.get("status")), ("API version", health.data.get("version")),

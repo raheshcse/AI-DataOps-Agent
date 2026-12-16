@@ -48,3 +48,15 @@ def ops_client():
 
 def ledger_client():
     return _overrides["ledger"] if "ledger" in _overrides else _ledger_from_env()
+
+
+@st.cache_resource(show_spinner=False)
+def _remediation_from_env():
+    from dashboard.remediation_submit import from_environment
+
+    return from_environment()
+
+
+def remediation_client():
+    """The human-triggered submit client (``PLATFORM_REMEDIATION_TOKEN``; fails closed when unset)."""
+    return _overrides["remediation"] if "remediation" in _overrides else _remediation_from_env()

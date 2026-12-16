@@ -71,6 +71,7 @@ class Resolution:
 BUILTIN_ENVIRONMENTS: dict[str, Environment] = {
     "sim-local": Environment("sim-local", "non_production", "local", "Local SQL Server simulator (dataops_sim is protected)"),
     "demo-test": Environment("demo-test", "non_production", "local", "Recovery test database dataops_demo_test"),
+    "sim-test": Environment("sim-test", "non_production", "local", "Recovery test database dataops_sim_test (first real remediation target)"),
     "ecommerce-demo": Environment("ecommerce-demo", "non_production", "local", "Ecommerce demo database (read-only, INV-026)"),
 }
 

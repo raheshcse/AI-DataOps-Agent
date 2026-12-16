@@ -1,0 +1,38 @@
+# Ecommerce Diagnostics Service configuration (Phase 9.3). Plain key=value; there are NO secrets here and no field to put one in:
+# unknown keys (a SQL password, an OpenAI key, a database name, a port list...) are refused. The database login is the Windows
+# account the service runs as (integrated authentication). Copy to the service's own folder OUTSIDE the main checkout.
+#
+# Values below are placeholders: replace every <...> with the real, owner-approved value.
+
+host=127.0.0.1
+port=8765
+# workers MUST stay 1. The service runs ONE diagnostic at a time (a second concurrent call is answered 503 `busy` after 2 s, and the API
+# treats that run as failed and its one-shot authorisation as consumed). There is no setting to raise the limit; see docs/ecommerce-service.md.
+workers=1
+
+# Server certificate and key (self-signed, 90 days) and the PINNED client certificate of the API process.
+tls_cert_file=C:\ProgramData\VSL-EcommerceService\pki\service-cert.pem
+tls_key_file=C:\ProgramData\VSL-EcommerceService\pki\service-key.pem
+client_cert_file=C:\ProgramData\VSL-EcommerceService\pki\api-client-cert.pem
+# Compute the pin with: python scripts/ecommerce_cert_pin.py <path>\api-client-cert.pem  (SHA-256 of the certificate DER, lower-case hex)
+client_cert_pin=0000000000000000000000000000000000000000000000000000000000000000
+
+# Only during a rotation, and for at most 14 days:
+# client_cert_file_next=...
+# client_cert_pin_next=...
+# pin_overlap_starts=2026-01-01
+# pin_overlap_expires=2026-01-14
+
+# Public key(s) that verify Invocation Authorisations (two only while the signing key rotates).
+ia_public_key_files=C:\ProgramData\VSL-EcommerceService\pki\ia-verify-public.pem
+registry_digest_pin=sha256:1bd91bfd42e31f8d6b89fd4da3585221948b7e08d5451c4792445180600ff822
+
+# Where SQL Server is. Nothing else about the database is configurable.
+# For a named instance use the backslash form, for example localhost\YOUR_INSTANCE (no quotes, no semicolons).
+db_server=localhost
+db_driver=ODBC Driver 18 for SQL Server
+db_encrypt=true
+db_trust_server_certificate=false
+db_login_timeout_seconds=5
+result_limit_bytes=65536
+ia_lifetime_seconds=30

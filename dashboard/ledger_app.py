@@ -52,8 +52,6 @@ refresh = st.sidebar.button("Refresh ledger view", key="refresh", help="Re-read 
 _side = client.summary(refresh=refresh)
 if _side.ok:
     st.sidebar.metric("Governance events recorded", _side.data["total_records"], help="Real records read from the persisted ledger. Never synthetic.")
-st.sidebar.caption(f"API: {client.base_url}")
-st.sidebar.caption("Token: " + ("configured" if client.has_token else "NOT configured"))
 
 
 def show_banner(meta: dict) -> None:

@@ -98,7 +98,7 @@ class HttpCore:
             raise ValueError("path is not permitted for this client")
 
     def request(self, method: str, path: str, *, params: dict[str, Any] | None = None, json: Any = None,
-                token: str | None = None, headers: dict[str, str] | None = None) -> Result:
+                token: str | None = None, headers: dict[str, str] | None = None, timeout: float | None = None) -> Result:
         """``headers`` adds request headers (the API's ``Idempotency-Key`` for state-changing v2 routes). Authorization
         and Accept are set here and cannot be overridden by a caller."""
         method = method.upper()
@@ -111,7 +111,7 @@ class HttpCore:
             headers["Authorization"] = f"Bearer {use_token}"
         clean = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         try:
-            extra = {"timeout": self.timeout} if self._owns_http else {}  # an injected client keeps its own timeout
+            extra = {"timeout": timeout or self.timeout} if self._owns_http else {}  # an injected client keeps its own timeout
             resp = self._http.request(method, self.base_url + path, params=clean or None, json=json, headers=headers,
                                       follow_redirects=False, **extra)
         except httpx.TimeoutException:

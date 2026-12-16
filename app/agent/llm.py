@@ -17,7 +17,7 @@ from typing import Any, Literal, Protocol
 
 from app.agent.config import AgentConfig
 
-Task = Literal["plan", "report", "smoke"]
+Task = Literal["plan", "report", "smoke", "classify", "explain"]
 LLMErrorKind = Literal["auth", "rate_limit", "timeout", "connection", "bad_request", "server", "refused",
                        "empty", "malformed", "internal"]
 
@@ -93,7 +93,7 @@ REPORT_SCHEMA: dict[str, Any] = {
 SMOKE_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "required": ["ok"],
                                 "properties": {"ok": {"type": "boolean"}}}
 
-_MAX_TOKENS = {"plan": 1200, "report": 3000, "smoke": 30}
+_MAX_TOKENS = {"plan": 1200, "report": 3000, "smoke": 30, "classify": 300, "explain": 900}
 _MAX_RESPONSE_CHARS = 100_000
 
 
@@ -102,8 +102,9 @@ class OpenAIChatModel:
 
     mode: Literal["live"] = "live"
 
-    def __init__(self, config: AgentConfig, client: Any = None):
+    def __init__(self, config: AgentConfig, client: Any = None, max_tokens: dict[str, int] | None = None):
         self._config = config
+        self._max_tokens = {**_MAX_TOKENS, **(max_tokens or {})}  # per-task output caps; callers may only tighten or set their own
         self.name = config.model
         self._api_key = config.require_api_key() if client is None else ""  # MissingApiKey before anything else
         self._client = client
@@ -126,7 +127,7 @@ class OpenAIChatModel:
                 model=self._config.model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 response_format={"type": "json_schema", "json_schema": {"name": f"dataops_{task}", "strict": True, "schema": schema}},
-                max_completion_tokens=_MAX_TOKENS[task],
+                max_completion_tokens=self._max_tokens[task],
             )
         except openai.APITimeoutError:
             raise LLMError("timeout") from None

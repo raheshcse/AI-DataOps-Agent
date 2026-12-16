@@ -21,6 +21,7 @@ adapter (``app.gateway.real.DisabledWriteAdapter``) always reports itself not re
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -51,7 +52,10 @@ from app.persistence.database import StoreError
 from app.persistence.governance_store import GrantStore
 from app.persistence.operations import OperationNotFound, OperationRecordStore, StaleOperation, TargetBusy
 from app.recovery.actions import ActionRejected
+from app.recovery.approval_integrity import has_reserved_prefix
 from app.recovery.approvals import CONSUMED, ApprovalDenied, ApprovalService
+from app.recovery.auth import is_permitted
+from app.recovery.risk_policy import POLICY_PRINCIPAL_PREFIX
 
 log = logging.getLogger("app.gateway.execution")
 ACTOR = "gateway"
@@ -103,6 +107,86 @@ class GrantSigner:
         return grant.get("key_id") == self.key_id and hmac.compare_digest(expected, str(grant.get("seal", "")))
 
 
+def _grant_message(fields: Mapping[str, Any]) -> bytes:
+    body = {name: fields[name] for name in GRANT_FIELDS}
+    return GRANT_DOMAIN + canonical(body).encode("utf-8")
+
+
+def _public_key_id(raw: bytes) -> str:
+    return "ed-" + hashlib.sha256(b"vsl.grant.ed25519.kid\n" + raw).hexdigest()[:16]
+
+
+class Ed25519GrantSigner:
+    """Asymmetric grant signing. The Gateway worker holds the PRIVATE key and signs; the writer executor holds only the PUBLIC
+    key (:class:`GrantVerifier`) and can verify a grant but never mint one. Same ``seal``/``verify``/``key_id`` surface as
+    :class:`GrantSigner`, so the Gateway is unchanged."""
+
+    def __init__(self, seed: bytes) -> None:
+        if not isinstance(seed, bytes) or len(seed) != 32:
+            raise GatewayConfigError("the Ed25519 grant signing seed must be exactly 32 bytes")
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        self._private = Ed25519PrivateKey.from_private_bytes(seed)
+        self.public_key = self._private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        self.key_id = _public_key_id(self.public_key)
+
+    @classmethod
+    def generate(cls) -> "Ed25519GrantSigner":
+        return cls(secrets.token_bytes(32))
+
+    def seal(self, fields: Mapping[str, Any]) -> str:
+        return base64.urlsafe_b64encode(self._private.sign(_grant_message(fields))).decode("ascii")
+
+    def verify(self, grant: Mapping[str, Any]) -> bool:
+        return GrantVerifier(self.public_key).verify(grant)
+
+    def __repr__(self) -> str:        # never shows key material
+        return f"Ed25519GrantSigner(key_id={self.key_id})"
+
+
+class GrantVerifier:
+    """Verification only: constructed from a PUBLIC key. It has no ``seal``, so a process that holds only this cannot mint grants."""
+
+    def __init__(self, public_key: bytes) -> None:
+        if not isinstance(public_key, bytes) or len(public_key) != 32:
+            raise GatewayConfigError("the Ed25519 grant public key must be exactly 32 bytes")
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        self._public = Ed25519PublicKey.from_public_bytes(public_key)
+        self.key_id = _public_key_id(public_key)
+
+    def verify(self, grant: Mapping[str, Any]) -> bool:
+        from cryptography.exceptions import InvalidSignature
+
+        try:
+            message = _grant_message(grant)
+            signature = base64.urlsafe_b64decode(str(grant.get("seal", "")).encode("ascii"))
+        except (KeyError, ValueError):
+            return False
+        if grant.get("key_id") != self.key_id:
+            return False
+        try:
+            self._public.verify(signature, message)
+        except InvalidSignature:
+            return False
+        return True
+
+
+def build_signer(environ: Mapping[str, str], *, approval_key: str | bytes | None):
+    """The Ed25519 signer when ``EXECUTION_GRANT_SIGNING_KEY_FILE`` names a file holding the base64 32-byte seed, otherwise the
+    legacy HMAC signer (used by in-process test doubles only; a real database writer needs the Ed25519 arrangement)."""
+    path = (environ.get("EXECUTION_GRANT_SIGNING_KEY_FILE") or "").strip()
+    if not path:
+        return GrantSigner.from_environ(environ, approval_key=approval_key)
+    try:
+        with open(path, "rb") as handle:
+            seed = base64.b64decode(handle.read().strip(), validate=True)
+    except (OSError, ValueError) as exc:
+        raise GatewayConfigError("the grant signing key file could not be read") from exc
+    return Ed25519GrantSigner(seed)
+
+
 @dataclass(frozen=True)
 class StatementPlan:
     """What the writer is allowed to do, built by the Gateway from the validated operation. The writer fills a fixed
@@ -138,6 +222,9 @@ class StatementPlan:
 class ExecutionBudget:
     total_seconds: float
     lock_timeout_seconds: float
+    # Late-commit fencing: set by the Gateway the moment it gives up waiting. A real writer must check it immediately before
+    # COMMIT and roll back instead. It cannot recall a COMMIT already sent, which is why that case is UNCERTAIN, not FAILED.
+    cancel: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -155,6 +242,14 @@ class ExecutorResult:
 
 class GrantRejected(Exception):
     """The adapter refused the grant BEFORE redeeming it (seal, plan digest, target identity, expiry). Nothing ran."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class ResolutionRefused(Exception):
+    """A person's attempt to close an UNCERTAIN operation was refused. Nothing changed. ``code`` is closed and safe to show."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -446,6 +541,7 @@ class GovernedExecutionService:
         try:
             return future.result(timeout=budget.total_seconds), None
         except FutureTimeout:
+            budget.cancel.set()  # fence: a writer that has not yet committed must now roll back
             return None, ("unknown", "execution_budget_exceeded")
         except GrantRejected as exc:
             return None, ("rejected", "grant_rejected:" + _code(exc.code))
@@ -586,6 +682,62 @@ class GovernedExecutionService:
         log.info("protected path stopped before consumption", extra={"operation_id": op["operation_id"], "reason": reason,
                                                                        "error": type(exc).__name__})
         return {"status": "blocked", "reasons": [reason]}
+
+
+    # ------------------------------------------------------------------------------------------ human resolution (HUM-006)
+    def resolve_uncertain(self, operation_id: str, *, credential: object, outcome: str, note: str = "") -> dict[str, Any]:
+        """Close an UNCERTAIN operation. Only a person who may approve database updates (``recovery_admin``) can do it, and
+        the person's claim is checked against a FRESH independent read-only verification: ``failed`` ("the change did not
+        happen") needs the verifier to find every row unchanged, ``succeeded`` needs it to find the approved values. If the
+        verifier cannot run or disagrees, nothing changes and the operation stays UNCERTAIN. Nothing here writes to the target
+        database, retries the execution or consumes anything; the target barrier is released only by the state change."""
+        if outcome not in ("failed", "succeeded"):
+            raise ResolutionRefused("outcome_invalid")
+        identity = self.approvals.auth.authenticate(credential)
+        if identity is None:
+            raise ResolutionRefused("unauthenticated")
+        if identity.subject.startswith(POLICY_PRINCIPAL_PREFIX) or has_reserved_prefix(identity.subject) or not is_permitted(
+                identity.roles, f"recovery:approve:{APPLY_DATABASE_UPDATE}"):
+            raise ResolutionRefused("not_permitted")
+        op = self.operations.get(operation_id)
+        if op is None or op["kind"] != KIND:
+            raise ResolutionRefused("not_found")
+        if op["state"] != UNCERTAIN:
+            raise ResolutionRefused("not_uncertain")
+        try:
+            action = validate_database_update(op["action_type"], op["parameters"])
+        except ActionRejected as exc:
+            raise ResolutionRefused("action_no_longer_valid") from exc
+        plan = StatementPlan.from_parameters(action.parameters)
+        try:
+            now_image = self.verification.verifier.probe(plan.target, plan.key_column, plan.key_values, frozenset(plan.new_values))
+        except VerifierUnavailable as exc:  # no evidence, no resolution
+            raise ResolutionRefused("verifier_unavailable") from exc
+        request = VerificationRequest(operation_id, plan.target, plan.key_column, plan.key_values, dict(plan.new_values),
+                                      {k: dict(v) for k, v in plan.expected_before.items()}, dict(now_image))
+        verification = self.verification.verify(request, executor_identity=self.writer.identity)
+        effect = verification.report.effect if verification.report else "unknown"
+        if verification.status == "unavailable" or not verification.independent or verification.report is None:
+            raise ResolutionRefused("verifier_unavailable")
+        if outcome == "succeeded" and not (verification.status == PASSED and effect == "applied"):
+            raise ResolutionRefused("evidence_does_not_show_success")
+        if outcome == "failed" and effect != "absent":
+            raise ResolutionRefused("evidence_does_not_show_no_effect")
+        to_state = SUCCEEDED if outcome == "succeeded" else FAILED
+        decision_id = "exd-" + uuid.uuid4().hex
+        rid = op.get("approval_request_id") or ""
+        ev = LedgerEvent("EV-19", decision_id, operation_id, {
+            "final_state": to_state, "resolution": "human_reconciled", "resolved_by": _code(identity.subject),
+            "verifier_effect": _code(effect), "verification_status": _code(verification.status),
+            "other_columns_check": "not_repeated", "after_image_digest": verification.report.after_image_digest,
+            "note_present": bool((note or "").strip())})
+        details = {"verification_status": verification.status if verification.status in ("passed", "failed", "inconclusive") else "inconclusive",
+                   "after_image_digest": verification.report.after_image_digest, "failure_code": "human_reconciled"}
+        moved = self._transition(op, to_state, "human_reconciled", details, [ev])
+        if rid:
+            self.approvals.store.release_uncertain(op["idempotency_key"], _ts(self.clock()))
+        return {"operation_id": operation_id, "state": moved["state"], "resolution": outcome, "verifier_effect": effect,
+                "resolved_by": identity.subject, "decision_id": decision_id}
 
     # ------------------------------------------------------------------------------------------ helpers
     def _event(self, code: str, ctx: ExecutionContext, fields: Mapping[str, Any], cause: str | None, *,

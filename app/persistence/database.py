@@ -397,8 +397,104 @@ BEGIN SELECT RAISE(ABORT, 'ledger_mode_is_not_deleted'); END;
 """
 
 # (version, script). Append only; never edit a released migration.
+_MIGRATION_6 = """
+-- Phase 9.3: Ecommerce diagnostic runs. Separate from incident investigations (those are incident-bound). A run holds only the
+-- exact tool, its small argument set, its lifecycle and a COUNTS-ONLY result. Reads are always filtered by the owner.
+CREATE TABLE diagnostic_runs (
+    run_id         TEXT PRIMARY KEY CHECK (run_id GLOB 'dgr-*'),
+    decision_id    TEXT NOT NULL UNIQUE CHECK (decision_id GLOB 'agd-*'),
+    requested_by   TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 200),
+    principal_ref  TEXT NOT NULL CHECK (principal_ref GLOB 'sub-*'),
+    tool           TEXT NOT NULL CHECK (tool IN ('check_ecommerce_target','check_referential_integrity','check_delivery_completeness','check_delivery_timeline','check_missing_values','check_duplicate_keys','profile_ecommerce_timestamps','run_ecommerce_diagnostics')),
+    arg_digest     TEXT NOT NULL CHECK (arg_digest GLOB 'sha256:*'),
+    arguments_json TEXT NOT NULL CHECK (length(arguments_json) <= 256),
+    status         TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed')),
+    error_kind     TEXT CHECK (error_kind IS NULL OR error_kind IN ('interrupted','expired','cancelled','service_unavailable','identity_mismatch','busy','timeout','guard_refused','db_error','result_too_large','authorisation_rejected','output_rejected','tool_error')),
+    result_json    TEXT CHECK (result_json IS NULL OR length(CAST(result_json AS BLOB)) <= 65536),
+    result_digest  TEXT,
+    result_bytes   INTEGER CHECK (result_bytes IS NULL OR (result_bytes >= 0 AND result_bytes <= 65536)),
+    created_at     TEXT NOT NULL,
+    started_at     TEXT,
+    completed_at   TEXT,
+    deadline_at    TEXT NOT NULL,
+    CHECK ((status = 'completed' AND result_json IS NOT NULL AND result_digest IS NOT NULL AND result_bytes IS NOT NULL AND error_kind IS NULL AND completed_at IS NOT NULL)
+        OR (status = 'failed' AND result_json IS NULL AND error_kind IS NOT NULL AND completed_at IS NOT NULL)
+        OR (status IN ('pending','running') AND result_json IS NULL AND error_kind IS NULL AND completed_at IS NULL))
+);
+CREATE UNIQUE INDEX ux_diagnostic_runs_active ON diagnostic_runs (requested_by, tool, arg_digest) WHERE status IN ('pending','running');
+CREATE INDEX ix_diagnostic_runs_owner ON diagnostic_runs (requested_by, created_at);
+CREATE INDEX ix_diagnostic_runs_finished ON diagnostic_runs (completed_at) WHERE status IN ('completed','failed');
+CREATE INDEX ix_diagnostic_runs_deadline ON diagnostic_runs (deadline_at) WHERE status IN ('pending','running');
+"""
+
+# Phase 9.3 follow-up: record that the owner asked to cancel a RUNNING diagnostic. The one reviewed DDL statement in the persistence layer
+# (pinned verbatim by tests/delete_guard.py: exactly once, in this file only). Migration 6 above is immutable and unchanged. A database
+# that already has the column (it applied an earlier draft of migration 6) skips the ADD COLUMN, so migration 7 is safe on every database;
+# it only adds a nullable column, so every existing row, table and migration record is preserved.
+_MIGRATION_7_DDL = "ALTER TABLE diagnostic_runs ADD COLUMN cancel_requested_at TEXT"
+_MIGRATION_7_COLUMN = ("diagnostic_runs", "cancel_requested_at")
+_MIGRATION_7 = _MIGRATION_7_DDL
+
+_MIGRATION_8 = """
+-- Phase 10.1: durable, owner-scoped assistant conversations. The owner is the authenticated token subject (never client supplied).
+-- No message body is a credential: user text is stored AFTER secret redaction. Clearing a conversation blanks its content in place.
+CREATE TABLE assistant_conversations (
+    conversation_id TEXT PRIMARY KEY CHECK (conversation_id GLOB 'cnv-*' AND length(conversation_id) = 36),
+    owner_subject   TEXT NOT NULL CHECK (length(owner_subject) BETWEEN 1 AND 64),
+    title           TEXT NOT NULL CHECK (length(title) <= 80),
+    status          TEXT NOT NULL CHECK (status IN ('active','archived')),
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    message_count   INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+    next_seq        INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+    cleared_at      TEXT
+);
+CREATE INDEX ix_assistant_conversations_owner ON assistant_conversations (owner_subject, status, updated_at);
+CREATE TABLE assistant_messages (
+    message_id      TEXT PRIMARY KEY CHECK (message_id GLOB 'msg-*'),
+    conversation_id TEXT NOT NULL REFERENCES assistant_conversations (conversation_id),
+    seq             INTEGER NOT NULL CHECK (seq >= 1),
+    role            TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    created_at      TEXT NOT NULL,
+    content         TEXT CHECK (content IS NULL OR length(content) <= 4000),
+    intent          TEXT CHECK (intent IS NULL OR length(intent) <= 40),
+    blocks_json     TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(blocks_json AS BLOB)) <= 131072),
+    meta_json       TEXT CHECK (meta_json IS NULL OR length(meta_json) <= 4000),
+    UNIQUE (conversation_id, seq)
+);
+CREATE TABLE assistant_message_keys (
+    conversation_id      TEXT NOT NULL REFERENCES assistant_conversations (conversation_id),
+    idempotency_key      TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 8 AND 64),
+    request_digest       TEXT NOT NULL,
+    user_message_id      TEXT NOT NULL,
+    assistant_message_id TEXT NOT NULL,
+    created_at           TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, idempotency_key)
+);
+CREATE TABLE assistant_model_calls (
+    call_id           TEXT PRIMARY KEY,
+    conversation_id   TEXT NOT NULL,
+    request_id        TEXT NOT NULL,
+    task              TEXT NOT NULL,
+    intent            TEXT,
+    provider          TEXT NOT NULL,
+    model             TEXT NOT NULL,
+    prompt_version    TEXT NOT NULL,
+    started_at        TEXT NOT NULL,
+    completed_at      TEXT NOT NULL,
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    estimated         INTEGER NOT NULL DEFAULT 0,
+    est_cost_usd      REAL,
+    result            TEXT NOT NULL CHECK (result IN ('ok','invalid','error','refused')),
+    error_kind        TEXT,
+    latency_ms        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ix_assistant_model_calls_conversation ON assistant_model_calls (conversation_id, started_at);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [(1, _MIGRATION_1), (2, _MIGRATION_2), (3, _MIGRATION_3), (4, _MIGRATION_4),
-                                     (5, _MIGRATION_5)]
+                                     (5, _MIGRATION_5), (6, _MIGRATION_6), (7, _MIGRATION_7), (8, _MIGRATION_8)]
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 
@@ -440,6 +536,8 @@ class OperationsDatabase:
                     conn.execute("BEGIN IMMEDIATE")
                     try:
                         for statement in _split(script):
+                            if statement == _MIGRATION_7_DDL and _has_column(conn, *_MIGRATION_7_COLUMN):
+                                continue                      # already present (an earlier draft of migration 6 created it): nothing to add
                             conn.execute(statement)
                         conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
                                      (version,))
@@ -452,6 +550,10 @@ class OperationsDatabase:
             raise
         except sqlite3.Error as exc:
             raise StoreError("migration_failed") from exc
+
+
+def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    return any(row[1] == column for row in conn.execute(f"PRAGMA table_info({table})"))
 
 
 _TRIGGER_START = re.compile(r"^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b", re.IGNORECASE)

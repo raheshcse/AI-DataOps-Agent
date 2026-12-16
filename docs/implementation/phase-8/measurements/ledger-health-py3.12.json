@@ -1,0 +1,26 @@
+{
+  "python": "3.12.3",
+  "machine": "x86_64",
+  "results": [
+    {
+      "entries": 10000,
+      "build_seconds": 1.33,
+      "verify_seconds": [
+        0.304,
+        0.231,
+        0.232
+      ],
+      "verify_median_seconds": 0.232
+    },
+    {
+      "entries": 100000,
+      "build_seconds": 12.89,
+      "verify_seconds": [
+        2.814,
+        2.711,
+        2.817
+      ],
+      "verify_median_seconds": 2.814
+    }
+  ]
+}

@@ -36,6 +36,49 @@ PLATFORM_MODULES = ("tokens.py", "theme.py", "components.py", "platform_app.py",
                     "platform_client.py", "platform_data.py", "platform_governance.py", "platform_ledger.py",
                     "platform_sections.py", "platform_ui.py", "platform_workspaces.py", "chat_router.py",
                     "chat_engine.py", "chat_view.py")
+# Phase 8 corrections: the assistant package is held to the same static policy as the platform modules (paths are resolved from this
+# file, never from the working directory). Its names are relative to DASHBOARD, e.g. "assistant/provider.py".
+ASSISTANT_MODULES = tuple(sorted(f"assistant/{p.name}" for p in (DASHBOARD / "assistant").glob("*.py")))
+GUARDED_MODULES = PLATFORM_MODULES + ASSISTANT_MODULES
+# Extra bans that only make sense for the assistant: it reaches the network through app.agent.llm alone, never directly.
+ASSISTANT_EXTRA_FORBIDDEN_IMPORTS = ("openai", "httpx", "requests", "urllib", "socket", "subprocess", "aiohttp", "http.client",
+                                     "os.system", "shutil", "pathlib", "tempfile", "pickle", "shelve", "ctypes")
+BANNED_CALLS = {"write_text", "write_bytes", "unlink", "system", "Popen", "run", "check_output", "eval", "exec", "open"}
+# The single, narrow exception: the provider boundary runs its coroutine in a worker thread with asyncio.run.
+ALLOWED_CALLS = {("assistant/provider.py", "asyncio.run")}
+
+
+def imported_names(tree: ast.AST) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            found.add(node.module or "")
+    return found
+
+
+def banned_imports(tree: ast.AST, forbidden: tuple[str, ...]) -> list[str]:
+    return [i for i in imported_names(tree) if any(i == f or i.startswith(f + ".") for f in forbidden)]
+
+
+def dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return f"{dotted(node.value)}.{node.attr}" if dotted(node.value) else node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def banned_calls(tree: ast.AST, name: str = "") -> list[str]:
+    bad = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            full = dotted(node.func)
+            called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if called in BANNED_CALLS and (name, full) not in ALLOWED_CALLS:
+                bad.append(full or called)
+    return bad
+
+
 SECTION_KEYS = ("overview", "assistant", "operations", "approvals", "audit", "environments", "settings")
 LEGACY_KEYS = ("dataops", "verba", "governance", "execution", "verification", "ledger")
 
@@ -201,9 +244,13 @@ def test_search_sort_and_paging_are_real():
 
 # ============================================================================================== 3. the application
 @pytest.fixture
-def ui(api):
-    """The real app over the real API. Returns a factory: ``ui(role=..., section=...)`` -> AppTest already run."""
+def ui(api, monkeypatch):
+    """The real app over the real API. Returns a factory: ``ui(role=..., section=...)`` -> AppTest already run.
+
+    Phase 8.6: assistant tool calls are governed. The backend governance service is wired onto the gateway's real ledger/outbox and
+    the provisional EV-A codes are ratified FOR THESE TESTS ONLY (the product default is inactive and denies every tool call)."""
     made = []
+    monkeypatch.setenv("ASSISTANT_EVENT_CODES_RATIFIED", "1")
 
     def make(role: str = "viewer", section: str = "overview", *, with_gateway: bool = True, client=None,
              prepare=None, real_adapters: bool = False, investigate_role: str | None = None, **kwargs):
@@ -211,6 +258,9 @@ def ui(api):
         target = None
         if with_gateway:
             _, target = attach_gateway(env.services, env.ops_path, real_adapters=real_adapters)
+            from app.assistant_gov.service import AssistantGovernance, StoreProbe
+            env.services.assistant_governance = AssistantGovernance(env.services.gateway.ledger, StoreProbe(env.services.store),
+                                                                    recorder=env.services.recorder)
         if prepare is not None:
             prepare(env)                      # create real backend state BEFORE the first render
         # ``role`` is the READ (viewer) token. The investigation-start token is separate and absent unless asked for.
@@ -429,7 +479,8 @@ def test_an_unreachable_api_is_reported_not_drawn_as_zero(ui):
 def test_a_missing_token_is_stated_plainly(ui):
     at = ui(client=PlatformClient("http://testserver/api/v1", None, http=httpx.Client(transport=_Dead())))
     assert not at.exception
-    assert "No platform token is configured" in text_of(at)
+    assert "Access to the platform service is not set up" in text_of(at)
+    assert "PLATFORM_API_TOKEN" not in text_of(at)             # closure: no setting name is shown to users
 
 
 def test_a_capability_the_backend_turned_off_is_shown_as_unavailable_not_as_an_error(ui):
@@ -469,39 +520,41 @@ def test_the_only_state_changing_calls_are_the_four_governed_relays():
     posts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
              and getattr(node.func, "attr", "") == "request"
              and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "POST"]
-    assert len(posts) == 4
+    # Phase 8.6 adds exactly two POSTs: the governance admit/complete relays (they record a decision; they execute nothing).
+    # Phase 10.1 adds exactly two more: create a conversation, send a message, and confirm/discard an incident draft (an explicit click) at the central assistant service.
+    assert len(posts) == 9
     templates = {ast.unparse(node.args[1]) for node in posts}
-    assert all("cancel" in t or "decision" in t or t.endswith("/investigations'") or t.endswith('/investigations"') for t in templates), templates
+    assert all("cancel" in t or "decision" in t or t.endswith("/investigations'") or t.endswith('/investigations"')
+               or "/assistant/invocations/" in t or "/assistant/conversations" in t for t in templates), templates
     assert sum("investigations" in t for t in templates) == 1
+    assert sum("/assistant/invocations/" in t for t in templates) == 2
+    assert sum("/assistant/conversations" in t for t in templates) == 3
 
 
 def test_no_platform_module_imports_the_backend_or_touches_a_store():
     forbidden = ("app.persistence", "app.governance", "app.recovery", "app.services", "app.gateway", "app.db",
                  "app.api", "sqlite3", "sqlalchemy", "pyodbc", "vsl_core")
-    for name in PLATFORM_MODULES:
+    assert ASSISTANT_MODULES, "the assistant package was not found: the guard would silently check nothing"
+    for name in GUARDED_MODULES:
         tree = ast.parse((DASHBOARD / name).read_text(encoding="utf-8"))
-        found = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                found |= {a.name for a in node.names}
-            elif isinstance(node, ast.ImportFrom):
-                found.add(node.module or "")
-        bad = [i for i in found if any(i == f or i.startswith(f + ".") for f in forbidden)]
+        bad = banned_imports(tree, forbidden)
         assert not bad, (name, bad)
 
 
-def test_the_interface_never_writes_a_file_or_runs_a_command():
-    for name in PLATFORM_MODULES:
+def test_the_assistant_reaches_the_network_only_through_the_provider_boundary():
+    for name in ASSISTANT_MODULES:
         tree = ast.parse((DASHBOARD / name).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                called = getattr(node.func, "attr", getattr(node.func, "id", ""))
-                assert called not in {"write_text", "write_bytes", "unlink", "system", "Popen", "run", "check_output",
-                                      "eval", "exec", "open"}, (name, called)
+        assert not banned_imports(tree, ASSISTANT_EXTRA_FORBIDDEN_IMPORTS), name
+
+
+def test_the_interface_never_writes_a_file_or_runs_a_command():
+    for name in GUARDED_MODULES:
+        tree = ast.parse((DASHBOARD / name).read_text(encoding="utf-8"))
+        assert not banned_calls(tree, name), (name, banned_calls(tree, name))
 
 
 def test_a_token_is_never_rendered_or_logged():
-    source = "\n".join((DASHBOARD / name).read_text(encoding="utf-8") for name in PLATFORM_MODULES)
+    source = "\n".join((DASHBOARD / name).read_text(encoding="utf-8") for name in GUARDED_MODULES)
     assert "st.write(token" not in source and "print(token" not in source
     client = PlatformClient("http://x/api/v1", "SUPER-SECRET-TOKEN-VALUE")
     assert "SUPER-SECRET-TOKEN-VALUE" not in repr(client)

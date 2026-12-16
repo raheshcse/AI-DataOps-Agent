@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 from dashboard import chat_router as r
+from dashboard import remediation
 from dashboard import platform_data as pd
 from dashboard.http_core import Result, Problem
 
@@ -40,6 +41,7 @@ class Reply:
     interpretation: str = ""
     go_to: str | None = None                                        # a section key to offer as a button
     error: bool = False
+    assistant: dict[str, Any] = field(default_factory=dict)        # Phase 8: how the answer was produced (mode, usage); never data
 
     def plain_text(self) -> str:
         """The reply as copyable plain text (the Markdown plus each table flattened)."""
@@ -132,22 +134,32 @@ def lifecycle_for(operation: Mapping[str, Any] | None, *, investigation: str | N
 
 
 # ------------------------------------------------------------------------------------------------ the engine
+RouteFn = Callable[[str, Sequence[str], Sequence[str]], "r.Intent"]
+
+
 def answer(client: Any, message: str, *, poll_seconds: float = 20.0, poll_interval: float = 1.0,
-           sleep: Callable[[float], None] = time.sleep, on_status: Callable[[str], None] | None = None) -> Reply:
+           sleep: Callable[[float], None] = time.sleep, on_status: Callable[[str], None] | None = None,
+           route: RouteFn | None = None, hints: Sequence[str] = ()) -> Reply:
+    """``route`` (Phase 8) lets the assistant service choose the intent (hybrid routing); by default the deterministic
+    router decides exactly as before. ``hints`` are identifiers carried over from conversation context: they make the
+    engine list the backend's operations too, so a carried-over identifier is accepted only if the backend lists it.
+    Whatever ``route`` returns, the data is still fetched by the handlers below, never by the router."""
     calls = _Calls()
     status = on_status or (lambda _text: None)
     listed_incidents = calls("GET /incidents", client.incidents(limit=INCIDENT_LIMIT))
     incident_ids = [str(i.get("incident_id")) for i in _items(listed_incidents)] if listed_incidents.ok else []
     operations_listed: list[Mapping[str, Any]] = []
-    tokens = r._ID.findall(message or "")
+    tokens = [*r._ID.findall(message or ""), *(str(h) for h in hints)]
     if any(t.lower() not in {i.lower() for i in incident_ids} for t in tokens) or not incident_ids:
         ops = calls("GET /operations", client.operations(limit=100))      # an identifier that is not an incident
         operations_listed = _items(ops) if ops.ok else []
-    intent = r.route(message, incidents=incident_ids, operations=[str(o.get("operation_id")) for o in operations_listed])
+    operation_ids = [str(o.get("operation_id")) for o in operations_listed]
+    intent = (route(message, incident_ids, operation_ids) if route is not None
+              else r.route(message, incidents=incident_ids, operations=operation_ids))
     status(f"Understood as: {intent.note}")
     handler = _HANDLERS.get(intent.kind, _unknown)
     reply = handler(client, intent, calls, incident_listing=listed_incidents, operations=operations_listed,
-                    poll=(poll_seconds, poll_interval, sleep, status))
+                    poll=(poll_seconds, poll_interval, sleep, status), message=message, hints=tuple(hints))
     reply.intent, reply.interpretation, reply.tools = intent.kind, intent.note, calls.log
     return reply
 
@@ -384,6 +396,13 @@ def _operation(client, intent, calls, **_):
             blocks.append(_table("Ledger evidence", (("entry_id", "Entry"), ("entry_type", "Type"), ("outcome", "Outcome"),
                                                      ("recorded_at", "Recorded")), trail, badge=("outcome",)))
         blocks.append(_kv("Audit status", [("Audit", ev.data.get("audit_status"))]))
+    approval = None
+    request_id = op.get("approval_request_id")
+    fetch = getattr(client, "approval", None)
+    if request_id and callable(fetch):
+        got = calls(f"GET /approvals/{request_id}", fetch(str(request_id)))
+        approval = got.data if got.ok and isinstance(got.data, dict) else None
+    blocks.insert(0, remediation.card_from_backend(op, approval))
     go = "approvals" if str(op.get("state")).upper() == "PENDING_APPROVAL" else "operations"
     return Reply(markdown=f"**{intent.subject}** is recorded by the backend as **{op.get('state')}**. This is the authoritative state; "
                           "I do not change it.", blocks=blocks, go_to=go)
@@ -462,15 +481,56 @@ def _refuse_sql(client, intent, calls, **_):
                                  "human approves. I can show recorded operations, table metadata and incident reports.")])
 
 
-def _refuse_action(client, intent, calls, **_):
-    body = ("I cannot execute, approve, reject, propose or verify anything, and a request here never becomes an action. "
-            "Proposals reach the Governance Gateway only through the backend's own flow, where policy evaluation, the "
-            "automated safety checks, a human approval and independent verification apply.")
-    blocks = [_notice("info", "Not an action I can take", body)]
-    reply = Reply(markdown="That is a request to change something, so I have not done anything.", blocks=blocks, go_to="approvals")
-    if intent.subject:
-        reply.markdown += f" Ask “status of {intent.subject}” to see what the backend records for it."
-    return reply
+def _refuse_unsafe(client, intent, calls, **_):
+    return Reply(markdown="I do not run commands or code, and I do not call web addresses or arbitrary endpoints.", error=True,
+                 blocks=[_notice("warning", "Not something I can do",
+                                 "This assistant can only read the platform's own approved, read-only information. It has no "
+                                 "shell, no code execution and no way to call an address you supply. Nothing was sent or changed.")])
+
+
+def _clarify(client, intent, calls, **_):
+    return Reply(markdown=intent.note or "Which one do you mean?",
+                 blocks=[_notice("info", "One detail needed", "I will not guess an identifier. Tell me which one, or ask "
+                                 "“what can you do?”. Nothing has been fetched or changed.")])
+
+
+def _followup_data(client, intent, calls, **_):
+    """A question about data already shown. No new retrieval happens here; the assistant service answers it from the stored
+    digest of the earlier result (only when the model is available), or says it cannot."""
+    return Reply(markdown=intent.note or "")
+
+
+def _refuse_action(client, intent, calls, message="", hints=(), incident_listing=None, **_):
+    """A request to change something. Classified against the registry; at most a DRAFT is prepared, never a submission."""
+    classification = remediation.classify(message)
+    known = [str(i.get("incident_id")) for i in _items(incident_listing)] if incident_listing is not None and incident_listing.ok else []
+    incident = next((x for x in [intent.subject, *hints] if x and str(x) in known), None)
+    text = remediation.refusal_text(classification)
+    if classification["cls"] == "A":
+        return Reply(markdown=text, blocks=[{"type": "steps", "title": "Read-only checks I can run now",
+                                              "steps": remediation.class_a_help(incident)}])
+    report, finding = None, None
+    if classification["cls"] == "C" and incident:
+        res = calls(f"GET /incidents/{incident}/report", client.incident_report(incident))
+        body = res.data if res.ok and isinstance(res.data, dict) else {}
+        report = body.get("report") if isinstance(body.get("report"), Mapping) else None
+        lookup = getattr(client, "remediation_findings", None)       # read-only; the backend derives it from stored evidence
+        if lookup is not None and report is not None:
+            got = calls(f"GET /incidents/{incident}/remediation-findings", lookup(incident))
+            finding = remediation.pick_finding((got.data or {}).get("findings") if got.ok and isinstance(got.data, dict) else None, message)
+    card = remediation.draft_card(message, classification, incident_id=incident, report=report, finding=finding)
+    blocks = [_notice("info", "Not an action I can take",
+                      "I cannot execute, approve, reject, propose or verify anything, and a request here never becomes an action. "
+                      "Proposals reach the Governance Gateway only through the backend's own flow, where policy evaluation, the "
+                      "automated safety checks, a human approval and independent verification apply."), card]
+    if classification["cls"] == "C":
+        blocks.append({"type": "steps", "title": "What happens next",
+                       "steps": ["An authorised person submits this through the governed workflow (the assistant cannot).",
+                                 "A different authorised approver decides in Approvals; the decision is bound to the exact parameters.",
+                                 "Execution and independent verification are driven by the Governance Gateway, never by the assistant.",
+                                 "Ask “status of <operation id>” here to see what the backend records."]})
+    return Reply(markdown=text, blocks=blocks, go_to="approvals" if classification["cls"] in ("C", "D") else None)
+
 
 
 _HANDLERS: dict[str, Callable[..., Reply]] = {
@@ -478,5 +538,6 @@ _HANDLERS: dict[str, Callable[..., Reply]] = {
     r.INCIDENTS: _incidents, r.INCIDENT: _incident, r.REPORT: _report, r.INVESTIGATE: _investigate,
     r.OPERATIONS: _operations, r.OPERATION: _operation, r.APPROVALS: _approvals, r.GOVERNANCE: _governance,
     r.LEDGER: _ledger, r.ENVIRONMENTS: _environments, r.TABLES: _tables, r.SQL_REQUEST: _refuse_sql,
-    r.ACTION_REQUEST: _refuse_action,
+    r.ACTION_REQUEST: _refuse_action, r.UNSAFE_REQUEST: _refuse_unsafe, r.CLARIFY: _clarify,
+    r.FOLLOWUP_DATA: _followup_data,
 }

@@ -30,6 +30,7 @@ from app.agent import (
     render_text,
 )
 from app.agent.profiles import ECOMMERCE_PROFILE
+from app.agent.runner import LivePlannerDisabled
 from app.ecommerce.verification import target_confirmation
 from scripts._common import EXIT_ENV, EXIT_REFUSED, load_settings, run_cli
 
@@ -81,6 +82,9 @@ def main() -> int:
         report = investigate_sync(args.incident, config=config, llm=llm, progress=progress, profile=ECOMMERCE_PROFILE)
     except InvalidIncident as exc:
         print(f"Invalid incident: {exc}")
+        return EXIT_REFUSED
+    except LivePlannerDisabled as exc:
+        print(f"Refused: {exc}")
         return EXIT_REFUSED
     except LLMError as exc:
         print(f"Model error: {exc}")

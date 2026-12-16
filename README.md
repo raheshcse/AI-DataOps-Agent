@@ -1,42 +1,409 @@
 # VSL-Governed AI DataOps Agent
 
-An AI-assisted incident workflow for DataOps. An agent investigates data-pipeline incidents using read-only tool evidence,
-and any proposed fix passes through **VSL governance** before it can touch anything: deterministic checks, a person's approval
-(or an explicit, opt-in low-risk policy), a single-use idempotent execution claim, independent verification, and a hash-chained
-audit ledger.
+An AI-assisted DataOps platform in which AI **investigates and recommends, but never authorises or executes**. An agent gathers
+evidence from read-only tools and writes a structured report. Any proposed fix then passes through **VSL governance**:
+deterministic checks, a person's approval (or an explicit, opt-in low-risk policy), a single-use execution claim, independent
+verification and a hash-chained audit ledger.
 
-> **Scope.** The system runs against a **simulated** data platform (a SQL Server simulation database plus in-memory fakes).
-> Recovery acts only on an in-memory simulation or an allow-listed SQL Server database whose name ends in `_test`. Authentication
-> is a development-only static-token scheme. This is a reference implementation, **not production-ready**; the verification status
-> of each claim is in [docs/release-readiness.md](docs/release-readiness.md).
+> **Status: reference implementation, not production-ready.**
+> Phase 7 achieved **offline, test-double reference-implementation acceptance**. That is *not* production deployment
+> acceptance: the production writer and verifier are disabled, real database writes are impossible by design, authentication is a
+> development-only static-token scheme, and immudb is not integrated. See [Production-readiness limitations](#9-production-readiness-limitations).
+> Phase 8.1-8.9 (optional LLM assistance, session context, hybrid intent routing, governed read-only tool use) is **implemented but off by default and only mock-tested**; persistent memory and any live-model evaluation are **not done**. See [Phase 8](#8-phase-8-ai-assisted-assistant-status). Governed tool use stays refused until the owner ratifies the audit event codes.
 
-## Developer onboarding (clone to running)
+## Contents
+
+1. [Overview](#1-overview)
+2. [Current architecture](#2-current-architecture)
+3. [Technology stack](#3-technology-stack)
+4. [Governed lifecycle and VSL integration](#4-governed-lifecycle-and-vsl-integration)
+5. [Development progress](#5-development-progress)
+6. [Latest QA evidence](#6-latest-qa-evidence)
+7. [The platform and the DataOps Assistant today](#7-the-platform-and-the-dataops-assistant-today)
+8. [Phase 8 status and remaining roadmap](#8-phase-8-ai-assisted-assistant-status)
+9. [Production-readiness limitations](#9-production-readiness-limitations)
+10. [Installation and running](#10-installation-and-running)
+11. [Configuration reference](#11-configuration-reference)
+12. [API](#12-api)
+13. [Testing](#13-testing)
+14. [Security and safety summary](#14-security-and-safety-summary)
+15. [Version history, contributing and license](#15-version-history-contributing-and-license)
+16. [Troubleshooting](#16-troubleshooting)
+17. [Documentation index](#17-documentation-index)
+
+---
+
+## 1. Overview
+
+**Problem.** When an AI agent can investigate failures and start recovery, the hard part is not diagnosis. It is bounding what the
+agent may do, proving who authorised it, preventing duplicate execution, and keeping an audit trail that distinguishes
+"proposed", "approved", "attempted" and "verified".
+
+**Approach.**
+
+| Question | Answer |
+|---|---|
+| What does AI contribute? | **Analysis only.** The investigation agent plans read-only tool calls and drafts a report (observed facts, interpretation, hypotheses). The default mode is a deterministic offline heuristic, **not an LLM**. A live OpenAI mode exists in code but **has never been run**. |
+| What does VSL contribute? | Compiled gates that run *before* a protected action: two invariants (action allow-list; no execution while automation is suspended) and one PreNode (verified report, cited evidence and a valid approval). |
+| What is ordinary deterministic code? | Risk classification, approval binding and expiry, evidence policy and digest, target guard, idempotency claim, lifecycle and verdicts. Tested Python, not VSL. |
+| Who defines policy? | The application developer. VSL provides the governance framework and enforcement mechanism; model output and confidence are never inputs to a decision. |
+
+**Intended users.** Engineers and architects evaluating governed AI-agent patterns for DataOps (LangGraph orchestration, MCP tooling,
+human-in-the-loop approval, VSL-governed execution, audit trails), and reviewers of that design.
+
+**Scope.** The system runs against a **simulated** data platform (a SQL Server simulation database plus in-memory fakes). The
+legacy recovery path acts only on an in-memory simulation or an allow-listed SQL Server database whose name ends in `_test`.
+The Phase 7 Governance Gateway has no real writer; it is exercised with test doubles.
+
+## 2. Current architecture
+
+What is implemented today. Components marked *disabled* or *test double* are not connected to any real database write.
+
+```mermaid
+flowchart TB
+  U["Operator"]
+  subgraph UI["Streamlit"]
+    PLAT["Platform app :8503 - seven sections"]
+    CHAT["DataOps Assistant: chat_router + chat_engine, deterministic by default; optional LLM classification, off by default"]
+    OPSD["Operations Dashboard :8501 and VerbaLedger Explorer :8502 (optional)"]
+  end
+  subgraph API["FastAPI /api/v1 - bearer-token auth, role permissions"]
+    ROUTES["Routes: incidents, investigations, recoveries, approvals, operations, ledger, databases"]
+    INVS["Investigation service"]
+  end
+  subgraph AGENT["Investigation agent (read-only)"]
+    LG["LangGraph agent: offline heuristic by default"]
+    MCP["MCP server, stdio, 11 read-only tools"]
+  end
+  OAI[["OpenAI adapter: live mode only, never run"]]
+  subgraph GOV["Governance"]
+    GWY["Governance Gateway: proposal, risk classifier v2, policy set, approvals"]
+    GAS["GovernedActionService: VSL Core + vsl-langgraph gates"]
+    EXE["Governed execution: single-use grant, claim, no retry"]
+    VER["Independent verification"]
+    REC["Legacy recovery runner: in-memory fake or allow-listed _test database"]
+  end
+  WR["Write adapter: DISABLED, test double only"]
+  VR["Verifier: DISABLED, test double only"]
+  SQL[("SQL Server simulation database")]
+  OPS[("operations.sqlite3 and approvals.sqlite3")]
+  LED[("VerbaLedger: local hash-chained JSONL + outbox. immudb not integrated")]
+  U --> PLAT
+  U --> OPSD
+  PLAT --> CHAT
+  CHAT -->|"read-only GET, one governed investigation start"| ROUTES
+  PLAT --> ROUTES
+  OPSD --> ROUTES
+  ROUTES --> INVS
+  INVS --> LG
+  LG --> MCP
+  MCP --> SQL
+  LG -.-> OAI
+  ROUTES --> OPS
+  ROUTES --> GWY
+  GWY --> GAS
+  GAS --> EXE
+  EXE --> WR
+  EXE --> VER
+  VER --> VR
+  ROUTES --> REC
+  REC --> GAS
+  GAS --> LED
+  EXE --> LED
+  ROUTES -->|"read-only"| LED
+```
+
+Four stores on purpose: the SQL simulation database, the operations store, the approval store and the ledger. The chat has no
+language model, no streaming, no persistent memory and no dynamic tool selection; the LLM-capable code lives only in the
+investigation agent.
+
+## 3. Technology stack
+
+From `requirements.txt`, `requirements-dashboard.txt`, `pytest.ini`, `Dockerfile` and `.github/workflows/ci.yml`:
+
+| Category | Technology | Purpose |
+|---|---|---|
+| Language | Python 3.10 and 3.12 (CI matrix) | Runtime |
+| API | FastAPI 0.143.2, Uvicorn 0.54.0, Pydantic 2.14.1 | HTTP API, validation, settings |
+| Orchestration | LangGraph 1.2.16 | Investigation graph and the governed-action workflow |
+| Tool layer | `mcp` 2.3.0 (stdio) | Read-only diagnostic tools |
+| AI model | `openai` 3.31.0, default model name `gpt-4o-mini` | Live investigation only; optional and unverified |
+| Governance | `super-semantics-vsl==0.4.0` (`vsl_core`), `vsl-langgraph==0.2.0` | VSL constructs and gate compilation (exact pins; CI asserts them) |
+| Persistence | SQLAlchemy 2.0.54 + pyodbc (SQL Server simulation); SQLite stores; JSONL ledger | State and audit |
+| Dashboard | Streamlit 1.65.0, Plotly 7.1.0, pandas 2.3.3 | Platform app, Operations Dashboard, Explorer |
+| Tests | pytest 9.1.1, httpx, Streamlit `AppTest` | Offline test suite |
+| Packaging | GitHub Actions workflow, `Dockerfile`, `docker-compose.yml` | Foundations; never observed running |
+
+## 4. Governed lifecycle and VSL integration
+
+```mermaid
+flowchart TD
+  P["Proposal: not authorised, not attempted"] --> V{"Action valid and evidence policy ok?"}
+  V -->|no| X1["Rejected: no approval request"]
+  V -->|yes| RQ["Approval request: pending review"]
+  RQ --> D{"Authorisation"}
+  D -->|"person approves"| AU["Authorised: still not executed"]
+  D -->|"person rejects"| X2["Rejected: terminal"]
+  D -->|"low risk, policy opted in, first use"| AU
+  D -->|"time passes"| EX["Expired: cannot be decided"]
+  AU --> G{"VSL gates, ledger verifies, not suspended?"}
+  G -->|"fail or error"| X3["Denied, fail closed, approval unspent"]
+  G -->|pass| T{"Target, preconditions and evidence digest valid?"}
+  T -->|no| X3
+  T -->|yes| C{"Execution claim for the key"}
+  C -->|"already open"| X4["Blocked duplicate"]
+  C -->|won| E["Approval consumed, action executed"]
+  E --> VF{"Independent verification"}
+  VF -->|passed| S["Executed and verified"]
+  VF -->|failed| F["Verification failed: escalation, compensation only proposed"]
+  VF -->|unknown| U["UNCERTAIN: claim stays open until a person reconciles"]
+```
+
+The governance layer uses `vsl_core` constructs through the `vsl_langgraph` adapter. The workflow
+(`app/governance/workflow.py`) is a LangGraph graph built with `gated_node` and `route_on_denial`; `execute_action` has a single
+incoming conditional edge, from the PreNode gate, and runs only with an authorisation entry in the ledger. Any gate error ends as
+`governance_error`.
+
+| Primitive | Name in code | Purpose | Where |
+|---|---|---|---|
+| Invariant | `action_within_allowlist` | The action type is allow-listed | `app/governance/policy.py`, `gates.py` |
+| Invariant | `no_execution_while_suspended` | Nothing runs while automation is suspended (read from the ledger, never from the caller) | `policy.py`, `workflow.py` |
+| PreNode | `verified_report_and_approval` | Report verified, evidence policy holds, approval valid for exactly this action | `policy.py` |
+| TerminalState | `automation_suspended` | Entered on an invariant violation; only a named human can clear it (not exposed over HTTP) | `policy.py`, `ledger.py` |
+| Ledger | VerbaLedger (`GovernanceRecorder`) | Hash-chained JSONL of decisions and gate records; a failed verification denies execution | `app/governance/ledger.py` |
+
+The PreNode encodes "all preconditions hold" as gamma 2.0 and failure as 0.0, marked `gamma_basis: "binary_preconditions"`: it is
+binary, **not** a calibrated confidence. VSL does not itself provide idempotency, risk classification, approval or target
+checks; those are controls built beside it. The gate catalogue (8 PreNode stages, 22 invariants, with status and test) is in
+[docs/governance-catalogue.md](docs/governance-catalogue.md).
+
+**Phase 7 Governance Gateway (database updates).** A typed `apply_database_update` passes through one Gateway: a closed proposal,
+the environment registry, risk classifier v2, policy set PSET-000001, the same compiled VSL gates, a digest-v2 approval by
+`recovery_admin`, revalidation at the time of use, a sealed single-use grant, a write adapter, independent read-only verification,
+then ledger evidence through a transactional outbox with a ledger-degraded mode. **Real writes are impossible today:**
+`WRITE_TARGET_ALLOWLIST` is empty (D12), and the production writer and verifier refuse to run until their identities are approved.
+See [GOVERNED-LIFECYCLE-ARCHITECTURE.md](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md).
+
+**Worked examples** (synthetic data; evidence is the named offline test):
+
+| Example | What happens | Evidence |
+|---|---|---|
+| Duplicated order records | Offline agent cites evidence and proposes an allow-listed action; HIGH risk, so a person is required; nothing runs until approved | `test_t03_high_risk_reprocess_needs_a_persisted_approval_and_runs_only_after_all_checks` |
+| Prohibited or destructive action | `drop_table` or arbitrary SQL is rejected by validation and the allow-list invariant; instruction-like text in a reason field changes nothing | `test_t08_arbitrary_sql_unsupported_actions_and_malformed_model_output_are_rejected`, `test_t08_a_prompt_injection_in_the_reason_text_changes_nothing` |
+| Human approval | Approval needs `approval:decide` plus the per-action approver permission; approving executes nothing; a spent approval cannot be replayed | `test_t11_roles_without_the_approval_permission_cannot_approve_or_reject`, `test_t21_human_approval_does_not_imply_that_anything_executed` |
+| Concurrent duplicate request | A unique open claim per idempotency key lets exactly one resume execute; not exactly-once for external effects | `test_t14_concurrent_resumes_execute_the_operation_exactly_once` |
+
+Narrated demo: `python -m pytest tests/test_governance_demo.py -s -q` ([docs/demo-guide.md](docs/demo-guide.md)).
+
+## 5. Development progress
+
+The project was built in two stages that use **different phase numbering**. Older documents in `docs/` (for example
+`phase7-human-approval-recovery.md`, `phase8-api-persistence-ticketing.md`) use the first scheme; the Phase 7 materials below
+use the second.
+
+**Stage 1: the original agent (v0.1.0 to v0.3.0).** A simulated SQL Server operations environment and synthetic scenarios; read-only
+diagnostic tools and an MCP server; a LangGraph investigation agent with an offline mode and a never-run OpenAI mode; VSL
+governance (gates, evidence policy, risk policy, target guard); human approval and controlled recovery; a FastAPI `/api/v1` with SQLite
+persistence and optional GitHub Issues ticketing; an Ecommerce data-quality track; the Operations Dashboard and VerbaLedger Explorer;
+a V2 upgrade to `super-semantics-vsl` 0.4.0 and `vsl-langgraph` 0.2.0.
+
+**Stage 2: the VSL-Governed DataOps Platform (design, then implementation).**
+
+| Phase | Focus | State |
+|---|---|---|
+| 3 | [Agent architecture](docs/architecture/PHASE-3-AGENT-ARCHITECTURE.md) | Design |
+| 4 | [MCP tool architecture](docs/architecture/PHASE-4-MCP-TOOL-ARCHITECTURE.md) | Design |
+| 5 | Governance framework ([completion report](docs/architecture/governance/phase-5/PHASE-5-COMPLETION-REPORT.md)) | Design |
+| 6 | Human approval and governed execution ([completion report](docs/architecture/governance/phase-6/PHASE-6-COMPLETION-REPORT.md)) | Design |
+| 7 | Implementation (milestones below) | Offline acceptance, see below |
+
+Phases 1 and 2 of this stage have no completion report in this repository, so they are not summarised here.
+
+**Phase 7 milestones** (status from [PHASE-7-ASSESSMENT-AND-ROADMAP.md](docs/implementation/phase-7/PHASE-7-ASSESSMENT-AND-ROADMAP.md) and the [acceptance assessment](docs/implementation/phase-7/PHASE-7-ACCEPTANCE-ASSESSMENT.md)):
+
+| # | Milestone | Offline result | Real (production) dependency |
+|---|---|---|---|
+| 7.1 | Approval security (digest v2, separation of duties, operation record) | Implemented and tested | n/a |
+| 7.2 | Approval service and API | Implemented and tested | n/a |
+| 7.3 | Operation lifecycle and reconciliation | Implemented and tested | n/a |
+| 7.4 | Governance Gateway | Implemented and tested | Proposal authority (OD6-03/04) undecided |
+| 7.5 | Governed execution | Tested with test doubles | **Blocked**: no real writer |
+| 7.6 | Independent verification | Tested with test doubles | **Blocked**: no verifier identity |
+| 7.7 | VerbaLedger integration (outbox, degraded mode) | Tested on the local hash chain | **Blocked**: immudb |
+| 7.8 | Platform and conversational Assistant | Implemented and tested | n/a |
+| 7.9 | End-to-end integration | Tested with test doubles | Timeout, late-commit recording and UNCERTAIN resolution open |
+| 7.10 | Final acceptance | Offline reference acceptance assessed | **Production readiness: blocked** |
+
+**Acceptance matrix.** Every acceptance area passed offline except *writer timeout and reconciliation* (**PARTIAL**) and *production
+infrastructure readiness* (**BLOCKED**). Test doubles are not real database integrations, and the end-to-end tests are not
+evidence of a real database write.
+
+## 6. Latest QA evidence
+
+Linux, VSL Core `super-semantics-vsl==0.4.0`, `vsl-langgraph==0.2.0`, `langgraph==1.2.16`; command
+`python -m pytest -q -p no:cacheprovider tests -rs`. Source: the Phase 7 acceptance assessment.
+
+| Run | Result |
+|---|---|
+| Full offline regression, Python 3.10 | **2,952 passed, 53 skipped**, 1 warning |
+| Full offline regression, Python 3.12 | **2,952 passed, 53 skipped**, 1 warning |
+| VSL conformance suite (`LangGraphAdapter`), 3.10 and 3.12 | CONFORMANT |
+
+The single warning is an OpenTelemetry deprecation warning.
+
+**The 53 skipped tests were not run and are not counted as passed:**
+
+| Skipped | Count | Why |
+|---|---|---|
+| SQL Server integration tests | 44 | `RUN_SQLSERVER_TESTS` not set; destructive; need an approved disposable database |
+| Tests needing a Git work tree | 8 | The archive used for the run was not a Git checkout |
+| Live OpenAI request | 1 | Billable; needs explicit approval. **Live OpenAI behaviour has not been verified** |
+
+**Historical, owner-reported (not the latest assessment):** an earlier Windows run reported **2,935 passed, 46 skipped** (44 SQL Server,
+1 symlink, 1 OpenAI), and the ledger concurrency tests passed on Windows with Python 3.10.11. These were not reproduced in the latest
+Linux assessment. Not run in the acceptance work: the Docker build, `pip check` and CI.
+
+**Writer-timeout limitation (finding).** The governed executor waits `execution_budget_seconds` on a writer future, but a timeout
+**does not cancel the underlying writer thread**. The operation becomes `UNCERTAIN`, yet a **late commit may still occur**, and the late
+completion is **not currently recorded** in the ledger or the operation record. The target stays blocked until a person resolves it, and
+there is no HTTP route or UI to do so. Before any real writer is enabled, the project needs server-side cancellation or fencing,
+recording and reconciliation of late completion, an authorised human workflow to resolve UNCERTAIN operations, and a wall-clock limit on
+the verifier. This is safe today only because the real writer is disabled.
+
+## 7. The platform and the DataOps Assistant today
+
+**VSL Governed DataOps Platform** (`dashboard/platform_app.py`, port 8503) is a single Streamlit application with seven sections:
+Overview, DataOps Assistant, Operations Monitor, Approvals, Governed Actions & Audit (Action Monitor and VerbaLedger Explorer),
+Environments and Settings, in a light and dark theme. It reads the authenticated API only. The only state it can change is an
+approval decision or withdrawal (relayed with the approver's own token) and the start of the existing read-only investigation agent.
+Details: [MILESTONE-7.8-FRONTEND.md](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md),
+[MILESTONE-7.8-CONVERSATIONAL-ASSISTANT.md](docs/implementation/phase-7/MILESTONE-7.8-CONVERSATIONAL-ASSISTANT.md).
+
+**Implemented chat features:** user and assistant message bubbles; suggested prompts; new conversations with session-level history;
+structured response cards; visibility of the backend calls behind each answer; a progress panel during a request; refusal of SQL,
+approve, execute and shell requests; and the governed investigation start with polling.
+
+**The chat is deterministic by default; optional LLM assistance (Phase 8) is off unless enabled.** `dashboard/chat_router.py` is a regex and keyword intent router over a fixed table
+of read-only API calls, and `dashboard/chat_engine.py` builds the answer from what the backend returns. With the model off it uses no language model. It keeps only session-scoped follow-up context ("the second one"), no persistent memory (history lives in `st.session_state` and ends with the browser session), no streaming and
+no dynamic MCP tool orchestration. It never runs SQL and never approves, proposes, executes or verifies anything.
+
+**The LangGraph investigation agent is separate.** `app/agent/` is a bounded plan, execute, evaluate, report loop (3 rounds, 12 tool
+calls by default) over 11 approved read-only MCP tools, with input redaction, prompt-injection markers and a report builder that
+separates observed findings from hypotheses and caps confidence. It runs offline by default (`INVESTIGATION_MODE=offline`); its
+OpenAI adapter exists but has never been run against the live service. The chat can start this agent through
+the API; the chat itself does not call a model.
+
+**Permissions.** The chat uses a read-only viewer token for GET requests. Starting an investigation uses a separate
+`PLATFORM_INVESTIGATE_TOKEN` whose role (`investigation_runner`) holds only `investigation:run`; with no such token the assistant
+fails closed. `operation:propose` is held by no role.
+
+## 8. Phase 8 AI-assisted assistant status
+
+**Implemented (8.1-8.4), model off by default:** an optional language model can classify messages the deterministic router cannot
+understand into the *existing* intent catalogue and, if enabled separately, explain data already returned with numbered-evidence
+citations. Conversation context is session-scoped, bounded, redacted, expiring and clearable. SQL, commands, URLs and change requests
+are refused before any model call; the model has no tools and no write path. Budgets (requests, tokens, optional cost) are hard stops,
+and every failure falls back to the deterministic assistant. Enable with `ASSISTANT_LLM_ENABLED=true` and `ASSISTANT_LLM_API_KEY`
+(see `.env.example`). **Evidence:** 87 new offline tests; the full suite passes on Python 3.10 and 3.12 with no network. **Not done:**
+no live provider call has been made; the intent evaluation uses an offline stand-in model; persistent memory is blocked on per-user
+identity. Details: [Phase 8 documents](docs/implementation/phase-8/PHASE-8-IMPLEMENTATION-AND-ACCEPTANCE-REPORT.md).
+
+**Implemented (8.0 and 8.5-8.9), tool use inactive until ratified:** the assistant can call only capabilities in a pinned registry (18 read-only or
+bounded Class A capabilities); Class B actions are registered but disabled, Class C (needs a person) is a hand-off, and Class D (SQL, shell, code,
+approvals, policy or ledger changes) is never available. Every call is admitted by backend VSL gates and recorded in the audit outbox before it
+runs, and the chat shows each governance decision. The audit event codes EV-A01..EV-A06 are provisional: until the owner ratifies them and sets
+, assistant tool calls are refused. A provider-independent principal abstraction exists, but no identity provider
+is chosen, so per-user memory and Class B autonomy stay off. **Evidence:** 222 further offline tests; the full suite passes on Python 3.10 and
+3.12 (3440 passed, 53 skipped). **Not done:** live model validation, production identity, immudb verification, production readiness.
+Details: [Phase 8.5-8.6 implementation](docs/implementation/phase-8/PHASE-8.5-8.6-IMPLEMENTATION.md) and
+[Phase 8 final acceptance report](docs/implementation/phase-8/PHASE-8-FINAL-ACCEPTANCE-REPORT.md).
+
+**Original discovery findings (Phase 8.1), with current state:**
+
+| Finding | State |
+|---|---|
+| Existing AI investigation agent and OpenAI adapter (`ChatModel`, strict JSON output) | Exists; live path never run |
+| LLM integration in the chat engine | Implemented, off by default, mock-tested only |
+| Assistant API and a chat tool-calling layer | Implemented (governed, inactive until the owner ratifies the audit codes) |
+| Persistent, user-scoped conversation storage | Missing (session-only context built; persistence refused until identity exists) |
+| Per-user identity propagation (the dashboard shares one viewer token) | Missing |
+| LLM cost, token and rate controls | Implemented for the assistant (per-session and per-process budgets) |
+| A controlled, declarative read-only tool registry | Implemented (pinned digest, default-deny) |
+| Prompt-injection and AI-safety testing; live-model evaluation | Offline tests done; live evaluation not done |
+
+**Boundary that Phase 8 must keep:** the LLM can understand, investigate, explain and recommend; it cannot independently authorise or
+execute sensitive operations. Protected actions stay behind the backend, Gateway and VSL. VSL is not replaced by model reasoning or
+prompts, and prompt injection can be contained by structure but not eliminated.
+
+**Proposed milestones (planning only):**
+
+| # | Milestone | Status |
+|---|---|---|
+| 8.0 | Identity and access foundation | Proposed |
+| 8.1 | Product requirements and architecture | In planning (discovery done) |
+| 8.2 | LLM integration | Proposed |
+| 8.3 | Conversational context and memory | Proposed |
+| 8.4 | Intelligent intent understanding | Proposed |
+| 8.5-8.6 | Governed tool orchestration and VSL integration | Proposed |
+| 8.7 | Chat-first UI | Proposed |
+| 8.8 | AI security and safety | Proposed |
+| 8.9 | Evaluation and end-to-end testing | Proposed |
+| 8.10 | Final acceptance | Proposed |
+
+## 9. Production-readiness limitations
+
+Outstanding before any production use (none is claimed complete):
+
+| Requirement | Detail |
+|---|---|
+| Real writer identity and SQL permissions | Writer identity, exact SQL grants and infrastructure approval (F1-F3) |
+| Independent verifier identity | Read-only verifier identity and implementation (F4) |
+| Approved non-production target | D12 target and `WRITE_TARGET_ALLOWLIST` (empty by design) |
+| Proposal-authority decisions | OD6-03 / OD6-04: who may hold `operation:propose` |
+| Migration 5 acknowledgement | Owner acknowledgement and backup before running against real data |
+| Gateway worker deployment | `python -m app.gateway.cli run-approved` is a manual pass; no scheduler is configured |
+| Production authentication | Only `dev_static` and `disabled`; `dev_static` is refused when `APP_ENV=production` |
+| immudb integration | **Not integrated or verified.** `LEDGER_BACKEND=immudb` is an untested optional path; the ledger gives local hash-chain integrity only, not external immutability |
+| Writer cancellation and UNCERTAIN resolution | See [the writer-timeout limitation](#6-latest-qa-evidence) |
+| Verification timeout limits | No wall-clock limit on `verifier.check`; retries are counted, not timed |
+
+Further limits: the simulator is the only data platform; no TLS, multi-replica support or cross-replica rate limiting; `/sim/*` is
+unauthenticated; evidence `collected_at` is locally stamped and unsigned; no compliance certification is claimed. Release status of
+older claims: [docs/release-readiness.md](docs/release-readiness.md).
+
+## 10. Installation and running
 
 Everything below uses only this repository and your own SQL Server. No account, server or data of the original author is needed.
 
-1. **Prerequisites:** Python 3.10 or 3.12 (64-bit), Git, a SQL Server you can create databases on (see step 4), and the Microsoft ODBC Driver for SQL Server. An OpenAI key is optional (offline mode works without it).
-2. **Clone:** `git clone <your fork or this repository>` then `cd` into it.
-3. **Python environment** (PowerShell; on Linux/macOS use `python3 -m venv .venv` and `source .venv/bin/activate`):
-   ```powershell
-   py -3.10 -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt -r requirements-dashboard.txt
-   ```
-4. **SQL Server (pick one):** SQL Server Express or Developer Edition on Windows (free, see [docs/windows-setup.md](docs/windows-setup.md)); a SQL Server on another machine; or a container/Linux install (Windows Authentication and the `dq_reader` Ecommerce identity need Windows, so on other platforms use SQL authentication and expect the Ecommerce source to show `refused`).
-5. **ODBC driver:** install "ODBC Driver 18 for SQL Server" (17 also works: set `DB_DRIVER`).
-6. **Configure:** `copy .env.example .env`, then set `DB_SERVER` (examples for Express, default, named and remote instances are in the file). Windows Authentication is the default; for SQL authentication set `DB_AUTH_MODE=sql`, `DB_USER`, `DB_PASSWORD`. Certificate trust is **off** by default: for a local Express instance with a self-signed certificate set `DB_TRUST_SERVER_CERTIFICATE=true` (local only). `.env` is git-ignored; never commit it.
-7. **Check the machine:** `python -m scripts.check_prereqs`.
-8. **Create the four databases** (plan first, then apply; creates only what is missing and never drops or overwrites; see [docs/database-setup.md](docs/database-setup.md)):
-   ```powershell
-   python -m scripts.db_setup            # read-only plan
-   python -m scripts.db_setup --apply
-   ```
-9. **Synthetic data:** `db_setup` seeds the deterministic simulator baseline and loads a small, clearly labelled SYNTHETIC Ecommerce sample. The original Olist dataset is optional and never bundled ([docs/ecommerce-data.md](docs/ecommerce-data.md); CC BY-NC-SA 4.0, non-commercial). Optional: `python -m scripts.db_seed_demo_incidents`.
-10. **Identity and permissions:** the Ecommerce source is shown only to the restricted `dq_reader` Windows account. Generate its grants with `python -m scripts.db_grants --machine YOUR_MACHINE_NAME` and run them yourself as an administrator ([docs/database-permissions.md](docs/database-permissions.md)).
-11. **Start everything:** `.\.venv\Scripts\python.exe -m scripts.dev_stack --show-approver-token --open` starts the API (port 8000) and the dashboards (port 8501 and others). API only: `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
-12. **Database Explorer:** open the Operations Dashboard, page **Database Explorer**. Each database is a separate source with its own health, tables, record counts and paged rows ([docs/database-explorer.md](docs/database-explorer.md)).
-13. **Tests:** `python -m pytest -q` (offline: no SQL Server, no OpenAI key). SQL Server integration tests are opt-in and destructive; see [docs/testing-and-verification.md](docs/testing-and-verification.md).
-14. **Troubleshooting:** `Login failed` means wrong authentication or no permission; `certificate verify failed` / `SSL Provider` means the self-signed certificate (set `DB_TRUST_SERVER_CERTIFICATE=true` only for a local server); `Data source name not found` means the ODBC driver name does not match `DB_DRIVER`; `server was not found` means a wrong `DB_SERVER` or instance name or a stopped service. More: [docs/troubleshooting.md](docs/troubleshooting.md).
+**Prerequisites:** Windows 10/11 PowerShell (Linux/macOS also work for the offline tests), Git, 64-bit Python 3.10 or 3.12, access to
+GitHub and PyPI. For the SQL Server simulator: SQL Server (Express is fine) and the Microsoft ODBC Driver 17/18
+([docs/windows-setup.md](docs/windows-setup.md)). The automated tests need neither SQL Server nor an OpenAI key.
+
+```powershell
+git clone https://github.com/raheshcse/AI-DataOps-Agent.git
+cd AI-DataOps-Agent
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -r requirements-dashboard.txt
+Copy-Item .env.example .env        # first time only; edit with notepad .env
+```
+
+On Linux/macOS use `python3 -m venv .venv` and `source .venv/bin/activate`. `.env` is git-ignored: **never commit `.env`, keys,
+passwords, tokens or real operational data.** If activation is blocked: `Set-ExecutionPolicy -Scope Process RemoteSigned`.
+
+**Database setup** (set `DB_SERVER` in `.env` first; Windows Authentication is the default, for SQL authentication set `DB_AUTH_MODE=sql`,
+`DB_USER`, `DB_PASSWORD`; `DB_TRUST_SERVER_CERTIFICATE=true` only for a local self-signed instance):
+
+```powershell
+python -m scripts.check_prereqs
+python -m scripts.db_setup            # read-only plan
+python -m scripts.db_setup --apply    # creates only what is missing; never drops or overwrites
+```
+
+`db_setup` seeds the deterministic simulator and a small synthetic Ecommerce sample ([docs/database-setup.md](docs/database-setup.md),
+[docs/ecommerce-data.md](docs/ecommerce-data.md)). The Ecommerce source is shown only to the restricted `dq_reader` Windows account;
+generate its grants with `python -m scripts.db_grants --machine YOUR_MACHINE_NAME` and run them yourself as an administrator
+([docs/database-permissions.md](docs/database-permissions.md)).
 
 | Environment | Database | Purpose |
 |---|---|---|
@@ -45,645 +412,136 @@ Everything below uses only this repository and your own SQL Server. No account, 
 | Demo | `dataops_demo_test` | recovery demos, only if you add it to `RECOVERY_TARGET_ALLOWLIST` yourself |
 | Ecommerce demo | `dataops_ecommerce_demo` | read-only diagnostics, `dq_reader` only |
 
-Recovery, approvals, VSL gates and the ledger are unchanged by any of this, and `RECOVERY_TARGET_ALLOWLIST` is never modified by setup.
-
-## Version 0.3.0 (V2 upgrade)
-
-Upgrades governance to **super-semantics-vsl 0.4.0** and **vsl-langgraph 0.2.0**, both exact PyPI pins, and adds ledger-derived enforcement
-(`ACTION` records, `BEFORE_ACTION` / `AFTER_ACTION` / `NOT_OBSERVED`). What the agent may do is unchanged. See [CHANGELOG_V2.md](CHANGELOG_V2.md)
-and [docs/V2_IMPLEMENTATION_REPORT.md](docs/V2_IMPLEMENTATION_REPORT.md). Not production-ready.
-
-## Version 0.2.0
-
-**Version 0.2.0** of the VSL-Governed AI DataOps Agent. It is based on the original agent,
-[rahesh-supersemantics/VSL-Governed-AI-DataOps-Agent](https://github.com/rahesh-supersemantics/VSL-Governed-AI-DataOps-Agent),
-at commit [`3d073e9`](https://github.com/rahesh-supersemantics/VSL-Governed-AI-DataOps-Agent/commit/3d073e9)
-("docs: upgrade README with VSL governance architecture"). That commit is 0.1.0 here.
-
-0.2.0 aligns the agent's governance records with **vsl-core 0.2.0** and changes nothing about what the agent may do. The gates,
-the allow-list, approvals, risk policy, target guard and recovery actions are unchanged. What changed:
-
-| Area | Original agent (0.1.0) | This version (0.2.0) | Where |
-|---|---|---|---|
-| Gate records | Each gate's check was written as a plain `MONITOR` entry, and a gate that passed left no record of its own | Every gate check (both invariants and the PreNode) is written with vsl-core's standard gate-decision record (`VerbaLedger.write_gate_decision`). Each record carries `primitive_name`, `allowed` and `rules_version`; the PreNode's record also carries its Gamma fields. Each record links by `caused_by` to the one before, so the chain shows that every gate ran **before** the authorisation and the action (F1) | `app/governance/workflow.py`, `app/governance/ledger.py` |
-| Denial chains | Allow-list violation: `MONITOR -> VERIFICATION -> TERMINAL`; refusal while suspended: one `MONITOR` | Every denial starts with its gate's record (drift) and records the block: `PRE_NODE -> VERIFICATION`, then `TERMINAL` for an invariant violation. vsl-core's `audit()` checks hold for every path | `app/governance/workflow.py` |
-| PreNode Gamma | Binary 2.0 / 0.0 encoding, explained in the docs | Same encoding, now also marked on the record as `gamma_basis: "binary_preconditions"`, so no reader mistakes it for a measured Gamma | `app/governance/policy.py` |
-| Ledger store | Local hash-chained JSONL file only | `LEDGER_BACKEND`: `jsonl` (default, unchanged) or `immudb`, which keeps the same JSONL file and also replicates each entry to immudb with verified writes (vsl-core's `ImmuDBLedgerStore`). The Explorer and audit CLI read the local file in both cases | `app/governance/ledger.py`, `.env.example` |
-| vsl-core version | Resolved from Core `main` with no lower bound | The app refuses to start on a vsl-core older than 0.2.0 (no `write_gate_decision`), and CI checks the same. Core still cannot be pinned next to the adapter (pip rejects a second direct URL), so the floor is enforced in code | `app/governance/ledger.py`, `.github/workflows/ci.yml` |
-| Ledger Explorer | `rule_id` came from an invariant name only | `rule_id` also shows the gate's name on gate-decision records | `app/governance/ledger_view.py` |
-| Housekeeping | — | Removed a stray empty test file and a committed local diagnostics note; fixed the clone URL below | — |
-
-The full list, including the test changes, is in [CHANGELOG.md](CHANGELOG.md). The ledger shapes are documented in
-[docs/vsl-governance.md](docs/vsl-governance.md#gate-decision-records).
-
-**Verification.** On Windows with Python 3.12 and vsl-core `cb2f2d0`: 2268 passed, 45 skipped, 1 failed. The one failure,
-`test_the_eleven_simulation_tools_are_unchanged`, also fails on the original commit, because its data file
-`tests/data/sim_mcp_catalogue.json` is not in the repository. The original commit gave 2261 passed, 45 skipped and the same failure.
-
-**Upgrading a 0.1.0 ledger.** Entries written by 0.1.0 stay valid and the hash chain is unaffected. New decisions add the
-gate-decision records described above, so a ledger written by both versions mixes the two shapes.
-
-**Problem.** When an AI agent can investigate failures and start recovery, the hard part is not diagnosis. It is bounding what
-the agent may do, proving who authorised it, preventing duplicate execution, and keeping an audit trail that distinguishes
-"proposed", "approved", "attempted" and "verified".
-**Intended users.** Engineers and architects evaluating governed AI-agent patterns for DataOps (LangGraph orchestration, MCP
-tooling, human-in-the-loop approval, VSL-governed execution, audit trails), and reviewers of that design.
-
-## Contents
-
-1. [Executive summary](#1-executive-summary)
-2. [Problem statement and design goals](#2-problem-statement-and-design-goals)
-3. [System architecture](#3-system-architecture)
-4. [End-to-end workflow](#4-end-to-end-workflow)
-5. [VSL governance integration](#5-vsl-governance-integration)
-6. [Worked examples](#6-worked-examples)
-7. [Technology stack](#7-technology-stack)
-8. [Repository structure](#8-repository-structure)
-9. [Installation and local setup (Windows)](#9-installation-and-local-setup-windows)
-10. [Configuration reference](#10-configuration-reference)
-11. [API and dashboard](#11-api-and-dashboard)
-12. [Testing and quality assurance](#12-testing-and-quality-assurance)
-13. [Security, safety and operational limitations](#13-security-safety-and-operational-limitations)
-14. [Implementation status and roadmap](#14-implementation-status-and-roadmap)
-15. [Contributing and license](#15-contributing-and-license)
-16. [Troubleshooting and shutdown](#16-troubleshooting-and-shutdown)
-17. [Documentation index](#17-documentation-index)
-18. [Summary](#18-summary)
-
----
-
-## 1. Executive summary
-
-| Question | Answer |
-|---|---|
-| What is it? | An incident-investigation and governed-recovery workflow: FastAPI backend, LangGraph agent, read-only MCP diagnostic tools, VSL governance gates, approval service, recovery runner, ledger, and two Streamlit dashboards |
-| Which problems does it address? | Explaining why a pipeline failed from cited evidence; proposing a bounded fix; requiring authorisation; preventing duplicate or unsafe execution; recording an auditable history |
-| What does AI contribute? | **Analysis only.** The agent plans which read-only tools to call and drafts a report (observed facts, interpretation, hypotheses). The default mode is a deterministic offline heuristic, not an LLM. Live OpenAI mode exists but has not been run |
-| What does VSL contribute? | Compiled gates that run *before* the protected action: two invariants (action allow-list; no execution while automation is suspended) and one PreNode (verified report, cited evidence and a valid approval) |
-| What is deterministic code, not VSL? | Target guard, risk classification, approval binding and expiry, evidence policy and digest, idempotency claim, lifecycle, verdict derivation. These are ordinary tested Python, labelled as such |
-| Why is it useful? | Model output is never an authority. A fix is a *proposal*; it executes only after code-enforced checks and an authorisation that a model cannot produce |
-
-**AI-generated vs enforced.** The report, hypotheses and the choice of proposed action are model-or-heuristic output. Everything
-that decides whether anything runs (policy, authorisation, expiry, allow-lists, claims, verification) is deterministic code.
-Model confidence is never an input to a decision.
-
-## 2. Problem statement and design goals
-
-Realistic DataOps situations, and whether this repository handles them:
-
-| Situation | Handled? |
-|---|---|
-| Failed pipeline runs, data-quality violations, duplicate records, stale or incomplete data, schema mismatch | **Simulated** scenarios (`pipeline-failure`, `data-quality`, `duplicate-records`, `stale-data`, `incomplete-processing`, `schema-mismatch`) can be activated and investigated |
-| SQL errors, infrastructure or resource anomalies | Only as modelled by the simulator; no real infrastructure monitoring |
-| Repeated recovery attempts | Bounded: at most one automatic (policy) authorisation per incident, action and target; others need a person |
-| Duplicate execution from retries or concurrent requests | Controlled by a unique execution claim per operation key (see [Example 4](#example-4-duplicate-or-concurrent-recovery-request)); not exactly-once for external effects |
-| Changes that need authorisation | Enforced: high-risk and unknown actions never run without a persisted human approval |
-| Auditability of AI-assisted operations | Hash-chained ledger of governance events (tamper-evident, not immutable) |
-
-**Design goals:** the model reads but cannot act; authorisation is separate from execution; every gate fails closed; outcomes
-are verified independently before being called success; docs and UI never present a proposal or an approval as an execution.
-**Non-goals:** real data-platform integration, a production identity provider, executable rollback, multi-replica deployment,
-compliance certification.
-
-## 3. System architecture
-
-### Diagram 1: components
-
-```mermaid
-flowchart TB
-  OP["Operator or API client"]
-  subgraph UI["Dashboards (Streamlit)"]
-    OPS["Operations Dashboard :8501"]
-    EXP["VerbaLedger Explorer :8502 (read-only)"]
-  end
-  subgraph API["FastAPI app.main:app :8000"]
-    V1["/api/v1 routes, bearer-token auth, roles"]
-    SVC["Services: investigations, recoveries, status"]
-  end
-  subgraph INV["Investigation (read-only)"]
-    AG["LangGraph agent app.agent"]
-    MCP["MCP server, stdio, 11 read-only tools"]
-  end
-  subgraph GOV["VSL governance and recovery"]
-    GW["GovernedActionService app.governance.workflow"]
-    GATES["Compiled gates: 2 invariants + 1 PreNode"]
-    AP["ApprovalService app.recovery.approvals"]
-    RR["RecoveryRunner app.recovery.runner"]
-  end
-  SQL[("SQL Server dataops_sim or an allow-listed _test database")]
-  OPSDB[("operations.sqlite3")]
-  APDB[("approvals.sqlite3 incl. execution claims")]
-  LED[("governance_ledger.jsonl VerbaLedger")]
-  OAI[["OpenAI API (optional, live mode only)"]]
-  OP --> OPS
-  OP --> V1
-  OPS --> V1
-  EXP --> V1
-  V1 --> SVC
-  SVC --> OPSDB
-  SVC --> AG
-  AG --> MCP
-  MCP --> SQL
-  AG -.-> OAI
-  SVC --> AP
-  AP --> APDB
-  SVC --> GW
-  GW --> GATES
-  GW --> RR
-  RR -->|"only after gates, approval, claim"| SQL
-  GW --> LED
-  AP --> LED
-  V1 -->|"read-only"| LED
-```
-
-Existing vs optional: OpenAI, GitHub Issues ticketing (`app/integrations/github_issues.py`) and the Explorer are optional; the
-rest is part of the default flow. Four stores on purpose: the SQL database (simulation), the operations store, the approval
-store, and the ledger.
-
-### Diagram 2: incident lifecycle
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant O as Operator
-  participant API as /api/v1
-  participant AG as Agent (offline or live)
-  participant T as MCP read-only tools
-  participant G as VSL governed workflow
-  participant A as ApprovalService
-  participant R as RecoveryRunner
-  participant L as Ledger
-  O->>API: create or import incident
-  O->>API: POST investigations
-  API-->>O: 202 accepted
-  API->>AG: investigate (background task)
-  AG->>T: read-only tool calls
-  T-->>AG: results with evidence ids
-  AG-->>API: report (facts cite evidence)
-  O->>API: POST recoveries (request proposal)
-  API->>G: validate action, evidence policy
-  alt rejected by validation or evidence policy
-    G-->>O: no approval request is created
-  else proposal accepted
-    G->>A: create approval request (binding, evidence digest)
-    A->>L: approval_requested
-    Note over A: LOW risk and policy on: policy may authorise once. Otherwise a person must decide
-    O->>API: POST approvals decision (approve or reject)
-    API->>A: permission, binding and expiry checks
-    A->>L: approval_granted or rejected
-    O->>API: POST recoveries resume
-    API->>G: VSL gates and ledger verification
-    G->>R: target and DB_NAME check, preconditions
-    R->>A: claim execution key, consume approval once
-    R->>R: execute allow-listed action
-    R->>R: independent verification
-    R->>L: outcome record
-  end
-  O->>API: GET recoveries governance
-  API-->>O: lifecycle, per-PreNode verdicts
-```
-
-### Diagram 3: governance decision flow
-
-```mermaid
-flowchart TD
-  P["Proposal (not authorised, not attempted)"] --> V{"Action valid and evidence policy ok?"}
-  V -->|no| X1["Rejected: no approval request"]
-  V -->|yes| RQ["Approval request: PendingReview"]
-  RQ --> D{"Authorisation"}
-  D -->|"person approves"| AU["Authorised (still not executed)"]
-  D -->|"person rejects"| X2["Rejected: terminal"]
-  D -->|"low risk, policy opted in, first use"| AU
-  D -->|"time passes"| EX["Expired: cannot be decided"]
-  AU --> RS["Resume"]
-  RS --> G{"VSL gates, ledger verifies, suspended?"}
-  G -->|"fail or error"| X3["Denied, fail closed, approval unspent"]
-  G -->|pass| T{"Target allow-listed, DB_NAME matches, preconditions fresh, evidence digest intact?"}
-  T -->|no| X3
-  T -->|yes| C{"Execution claim for the key"}
-  C -->|"already open"| X4["Blocked duplicate, approval unspent"]
-  C -->|won| E["Approval consumed, action executed"]
-  E --> VF{"Independent verification"}
-  VF -->|passed| S["Executed and verified"]
-  VF -->|failed| F["Verification failed: escalation, compensation plan only proposed"]
-  VF -->|unknown| U["Uncertain: claim stays open until a person reconciles"]
-```
-
-## 4. End-to-end workflow
-
-| # | Stage | Trigger and component | Input to output | Failure and controls |
-|---|---|---|---|---|
-| 1 | Incident intake | `POST /api/v1/incidents`, or `POST /api/v1/simulator/incidents/{id}/import` (idempotent) | Title, description, type, severity to a workflow incident in `operations.sqlite3` | Strict schema validation. Synthetic `DEMO-nnnn` incidents are browse-only |
-| 2 | Evidence collection | Agent `execute_tools` node (`app/agent/`) over stdio MCP (`app/mcp_server/`) | Tool calls to results, each with an evidence id | Only approved read-only tools; budgets: 3 rounds, 12 calls, 4 per round |
-| 3 | Investigation | Agent `plan`, `evaluate`, `generate_report` (offline heuristic or live model) | Evidence to a report: facts, interpretation, hypotheses, limitations | `finalize_report` rejects findings citing unknown evidence; hypotheses never supply evidence to a proposal |
-| 4 | Action planning | `POST /api/v1/incidents/{id}/recoveries` | Report to a proposal (action derived by code from evidence unless an allow-listed action is supplied) | `validate_action`: two actions only, strict parameter schemas, no free SQL |
-| 5 | Governance evaluation | `GovernedActionService`, evidence policy | Proposal, evidence metadata to pass/deny | PN-03/PN-02 deny before any approval request exists |
-| 6 | Authorisation and approval | `ApprovalService` | Request to approved/rejected/expired | Per-action approver permission, binding digest, HMAC seal, single use, expiry (default 30 min) |
-| 7 | Resume and execution | `POST /api/v1/recoveries/{id}/resume`, `RecoveryRunner` | Approved request to executed, failed, uncertain or refused | Gates, ledger verification, target guard, fresh preconditions, execution claim, atomic consume |
-| 8 | Verification and recovery outcome | Runner postcondition re-read | Result to `executed`/`verification_failed`/`uncertain` | Failure or unknown: escalation and a compensation **plan** (not executed); no automatic retry |
-| 9 | Persistence and audit | `GovernanceRecorder` to ledger; stores | Every decision and outcome appended | Unreadable or non-verifying ledger denies execution |
-| 10 | Reporting | `GET /recoveries/{id}/governance`, dashboards, Explorer | Stored rows and ledger outcomes to lifecycle and verdicts | Missing records are shown as `NOT RECORDED (this is not a pass)` |
-
-## 5. VSL governance integration
-
-The governance layer uses the `vsl_core` constructs through the `vsl_langgraph` adapter, both pinned in `requirements.txt`.
-It is wired around the protected action. Only constructs that exist in the code are described.
-
-| Primitive | Name in code | Purpose | Where | Evaluated | Can permit / reject | Evidence |
-|---|---|---|---|---|---|---|
-| Invariant | `action_within_allowlist` | The action type is allow-listed | `app/governance/policy.py`, compiled in `gates.py` | At resume, before the action | Rejects any non-allow-listed action | `test_t08_arbitrary_sql_unsupported_actions_and_malformed_model_output_are_rejected` |
-| Invariant | `no_execution_while_suspended` | Nothing runs while automation is suspended; suspension is read from the ledger, never from the caller | `policy.py`, `workflow.py` | At resume | Rejects while a terminal state is open | `tests/test_governance_acceptance.py` (T-05 group), `docs/governance-catalogue.md` |
-| PreNode | `verified_report_and_approval` | Report is `issue_identified`; root cause supported by known evidence; evidence policy holds; approval valid for exactly this action | `policy.py` (`failed_preconditions`, `evidence_failures`) | At proposal and again before execution | Denies (`denied_human_review`) if any precondition fails | `test_t18_the_governed_action_service_denies_without_a_valid_approval`, `tests/test_governance_evidence.py` |
-| TerminalState | `automation_suspended` | Entered when an invariant is violated; only a named human can clear it | `policy.py`, `ledger.py` | On violation | While open, further actions are `refused_suspended` | `docs/vsl-governance.md`; clearing is **not** exposed over HTTP |
-| Gamma encoding | `PASS_GAMMA`/`FAIL_GAMMA` | The PreNode monitor is Python that encodes "all preconditions hold" as gamma 2.0 and failure as 0.0, marked `gamma_basis: "binary_preconditions"` on its record | `policy.py` | With the PreNode | Binary, **not** a calibrated confidence | `docs/vsl-governance.md` |
-| Gate-decision record | `VerbaLedger.write_gate_decision` (`GovernanceRecorder.gate_decision`) | One standard record per gate check: gate name, allowed, rules version, and for the PreNode its Gamma; linked in gate order | `app/governance/workflow.py`, `ledger.py` | Every gate, before the authorisation | Records only; the gate itself decides | `tests/test_governance_workflow.py` |
-| Ledger | VerbaLedger (`GovernanceRecorder`, `open_ledger`) | Hash-chained JSONL record of decisions and outcomes; optional immudb replication (`LEDGER_BACKEND=immudb`) | `app/governance/ledger.py`, `ledger_view.py` | At each decision | Failed verification denies execution | `test_t07_failed_ledger_verification_denies_execution`, `tests/test_governance_ledger_backend.py` |
-
-Not claimed: assurance beyond the adapter's lowest level (the gates run before the action but do not modify any model's energy
-function); VSL does not itself provide idempotency, risk classification, approval or target checks. Those are controls built beside it.
-
-**Controls implemented as ordinary code, mapped to the governance catalogue** ([docs/governance-catalogue.md](docs/governance-catalogue.md)
-lists 8 PreNode stages PN-01..PN-08 and 22 invariants INV-01..INV-22 with status, enforcement point and test):
-
-| Concern | Mechanism | Evidence |
-|---|---|---|
-| Risk classification | `risk-policy-v1` (`app/recovery/risk_policy.py`): `rerun_pipeline` for `order_validation`/`reporting_prep` is LOW; for `order_ingestion` HIGH; `remove_injected_condition` HIGH; anything else UNKNOWN (denied). Model output and confidence are never inputs | `tests/test_risk_policy.py` |
-| Automatic authorisation | Off unless `RECOVERY_AUTO_AUTHORIZE_LOW_RISK=true`; LOW only; one automatic authorisation per incident, action and target | `test_demo_scenario_a_bounded_low_risk_retry`, `test_policy_disabled_by_default_leaves_the_request_waiting_for_a_person` |
-| Human approval | Bound to action, parameters, target, evidence; HMAC-sealed; single use; per-action permission; expiry enforced server-side | `test_t03_...`, `test_t11_roles_without_the_approval_permission_cannot_approve_or_reject`, `tests/test_approval_expiry_presentation.py` |
-| Target restrictions | In-memory fake or `*_test` database in `RECOVERY_TARGET_ALLOWLIST`; `dataops_sim`/system databases never; live `DB_NAME()` must match | `test_demo_scenario_d_unsafe_targets_are_refused_before_anything_runs`, `test_t06_configured_and_actual_target_mismatch_is_denied_before_any_write` |
-| Evidence policy | Provenance metadata, known read-only tool, supporting status, same investigation, age at most 60 min; SHA-256 digest recorded at request and re-verified before execution | `tests/test_governance_evidence.py` |
-| Idempotency | Key `idem-` + SHA-256 prefix of incident, action, parameters, target; unique open claim per key; `uncertain` blocks reruns until reconciled | `tests/test_governance_idempotency.py`, `test_t14_concurrent_resumes_execute_the_operation_exactly_once` |
-| Lifecycle | Final recoveries are never reopened; resuming is entered by one atomic claim | `tests/test_governance_lifecycle.py` |
-| Fail closed | Gate errors, unreadable or non-verifying ledger, unknown risk, target mismatch, missing evidence digest: deny and leave the approval unspent | `test_t07_...` group, `test_t18_...` group |
-| Retry and recovery boundaries | Failed or uncertain outcomes escalate, propose a compensation plan (`executable=False`) and never retry automatically | `test_demo_failure_path_escalates_with_a_plan_and_no_retry` |
-| Auditability and verdicts | Per-PreNode verdicts `passed`/`failed`/`unknown`/`not_recorded`, basis `recorded`/`implied_by_later_step`/`none` | `tests/test_governance_prenodes.py` |
-
-Details: [docs/governance-and-safety.md](docs/governance-and-safety.md), [docs/governance-catalogue.md](docs/governance-catalogue.md),
-[docs/vsl-governance.md](docs/vsl-governance.md).
-
-### Phase 7: the Governance Gateway (database updates)
-
-A typed database update (`apply_database_update`) passes through one Governance Gateway:
-* **Proposal:** a closed proposal; environment registry; risk classifier v2.
-* **Decision:** policy set PSET-000001; the same compiled VSL gates as above.
-* **Approval:** a digest-v2 approval by `recovery_admin`.
-* **Execution:** revalidation at the time of use; a sealed single-use grant; a write adapter.
-* **Afterwards:** independent read-only verification, then VerbaLedger evidence with a transactional outbox and
-  ledger-degraded mode.
-
-**Real writes are impossible today.** The write allow-list is empty (D12), and the production writer and verifier refuse to
-run until their identities are approved. The lifecycle is tested end to end with test doubles. See
-[docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md).
-
-## 6. Worked examples
-
-All data below is synthetic. The pseudocode is illustrative, not captured output; no execution log is claimed.
-
-### Example 1: duplicated order records (failed data quality)
-
-* **Scenario.** The simulator's `duplicate-records` scenario is active (`python -m scripts.scenario activate duplicate-records`) and an operator reports "orders look wrong".
-* **Trigger.** `POST /api/v1/incidents` then `POST /api/v1/incidents/{id}/investigations`.
-* **Agent's proposed response.** The offline heuristic calls read-only tools, cites the evidence ids showing repeated order ids, and proposes `remove_injected_condition` for scenario `duplicate-records`.
-* **VSL governance evaluation.** The proposal passes action validation and the PN-02 evidence policy (fresh, known tool, supporting status), producing an approval request with a binding digest and an evidence digest recorded in the ledger. Risk class: HIGH, so a person is required.
-* **System behaviour.** The recovery shows PendingReview; nothing is authorised or attempted.
-* **Expected outcome.** Nothing changes until a person approves and the recovery is resumed (Example 3).
-* **Evidence.** `test_t03_high_risk_reprocess_needs_a_persisted_approval_and_runs_only_after_all_checks`; `test_demo_end_to_end`.
-
-### Example 2: prohibited or destructive action
-
-* **Scenario.** A caller or a manipulated model output proposes arbitrary SQL or an action outside the allow-list, or text in the reason field tries to instruct the system.
-* **Input (illustrative).** `{"action_type": "drop_table", "parameters": {"table": "orders"}}`. The API schema accepts only `rerun_pipeline` and `remove_injected_condition`, and `validate_action` rejects unsupported actions, unknown parameter fields and malformed values.
-* **VSL governance evaluation.** The `action_within_allowlist` invariant and PN-03 reject it. Instruction-like text in a reason field is data and changes nothing.
-* **System behaviour.** No approval request is created; nothing executes.
-* **Evidence.** `test_t08_arbitrary_sql_unsupported_actions_and_malformed_model_output_are_rejected`, `test_t08_a_prompt_injection_in_the_reason_text_changes_nothing`. Unsafe database targets (`dataops_sim`, `master`, an unlisted `_test` database) are refused before anything runs: `test_demo_scenario_d_unsafe_targets_are_refused_before_anything_runs`.
-
-### Example 3: human approval required
-
-* **Scenario.** The high-risk proposal from Example 1 is waiting.
-* **Input (illustrative).** `POST /api/v1/approvals/{request_id}/decision` with `{"decision": "approve", "reason": "evidence reviewed"}` using an approver token.
-* **VSL governance evaluation.** The route needs `approval:decide`; `ApprovalService` separately requires the per-action approver permission, a valid unexpired request and an unchanged binding. A viewer, unauthenticated or revoked caller is refused. Approval is recorded as `approval_granted` and executes nothing.
-* **System behaviour.** Resuming before approval returns *awaiting approval*. After approval, `POST /api/v1/recoveries/{recovery_id}/resume` runs the gates, ledger verification, target check, claim, single-use consume, execution and independent verification. Replaying the spent approval is refused.
-* **Expected outcome.** `executed` with verified outcome only if the postcondition check passed; the approval is `consumed`. An approval left past its expiry shows **EXPIRED** and cannot be decided.
-* **Evidence.** `test_t03_...` (order: `approval_granted`, then `recovery_attempt`, then `recovery_succeeded`), `test_t11_roles_without_the_approval_permission_cannot_approve_or_reject`, `test_t21_human_approval_does_not_imply_that_anything_executed`, `tests/test_approval_expiry_presentation.py`.
-
-### Example 4: duplicate or concurrent recovery request
-
-* **Scenario.** Two approved requests for the same operation (same incident, action, parameters and target) are resumed at the same moment, from separate service objects sharing one approval database.
-* **VSL governance evaluation and mechanism.** Before executing, the runner inserts a row into `execution_claims`. A unique index allows one open claim per idempotency key, so exactly one resume wins. The loser gets `duplicate_or_unreconciled_operation`, executes nothing, and its approval stays unspent. If the winner's outcome is `uncertain`, its claim stays open and blocks the operation until a person reconciles it (service method only).
-* **System behaviour.** One execution, one refusal. A second approved request that arrives *after* the first has settled is a separate deliberate rerun and is allowed.
-* **Evidence.** `test_two_approvals_for_the_same_operation_run_it_exactly_once_when_resumed_concurrently` holds the winner inside the executor until the loser finishes, so the overlap is not timing luck; `test_t14_concurrent_resumes_execute_the_operation_exactly_once`; `test_a_success_settles_the_claim_and_a_later_deliberate_rerun_is_allowed`.
-* **What it does not show.** Not a distributed exactly-once guarantee: the external effect cannot join the SQLite transaction, and a crash mid-execution leaves the claim open.
-
-### Additional scenarios
-
-* **Offline investigation** makes no external connection and builds no live client: `test_t19_offline_investigation_makes_no_external_connection_and_does_not_use_a_model_client`, `tests/test_governance_offline_mode.py`.
-* **Bounded low-risk retry** (opt-in policy, one use): `test_demo_scenario_a_bounded_low_risk_retry`.
-* **Failure and escalation** (plan proposed, no retry): `test_demo_failure_path_escalates_with_a_plan_and_no_retry`.
-
-Run the narrated demo with `python -m pytest tests/test_governance_demo.py -s -q`; see [docs/demo-guide.md](docs/demo-guide.md).
-
-## 7. Technology stack
-
-From `requirements.txt`, `requirements-dashboard.txt`, `pytest.ini`, `Dockerfile` and `.github/workflows/ci.yml`:
-
-| Category | Technology | Purpose | Required? |
-|---|---|---|---|
-| Language | Python 3.10+ (CI matrix 3.10 and 3.12) | Runtime | Required |
-| API | FastAPI 0.143.2, Uvicorn 0.54.0, Pydantic 2.14.1, pydantic-settings 2.15.0 | HTTP API, validation, settings | Required |
-| Agent orchestration | LangGraph 1.2.16 | Investigation and recovery graphs | Required |
-| Tool layer | `mcp` 2.3.0 (stdio) | Read-only diagnostic tools | Required |
-| AI model | `openai` 3.31.0; default model name `gpt-4o-mini` | Live investigation only | Optional (default is the offline heuristic) |
-| Governance | `super-semantics-vsl==0.4.0` (`vsl_core`), `vsl-langgraph==0.2.0` (PyPI) | VSL constructs and gate compilation | Required |
-| Persistence | SQLAlchemy 2.0.54 + pyodbc 5.3.0 (SQL Server simulation); SQLite (operations and approval stores); JSONL ledger | State and audit | SQL Server optional for tests |
-| Dashboard | Streamlit 1.65.0, Plotly 7.1.0, pandas 2.3.3 | Operations Dashboard, Explorer | Optional (`requirements-dashboard.txt`) |
-| Config | PyYAML 6.0.2 (`config/data_quality_rules.yaml`) | Data-quality rules | Required |
-| Tests | pytest 9.1.1, httpx, Streamlit `AppTest` | Offline test suite | Dev |
-| CI / packaging | GitHub Actions workflow, `Dockerfile`, `docker-compose.yml` | Foundations | Present, never observed running |
-
-## 8. Repository structure
-
-```text
-app/
-  main.py               FastAPI root app; mounts /api/v1
-  config.py             Settings from environment
-  api/v1/               routes/, security.py, permissions.py, errors.py, schemas.py
-  agent/                LangGraph investigation: graph, offline model, llm, prompts, report, mcp_client
-  mcp_server/           Read-only MCP server and tool provider
-  diagnostics/          Read-only diagnostic queries
-  governance/           policy.py (VSL constructs), gates.py, workflow.py, ledger.py, ledger_view.py, audit_cli.py
-  recovery/             actions, approvals, auth, risk_policy, runner, workflow, lifecycle, expiry,
-                        governance_view, prenode_verdicts, governance_catalogue
-  services/             container (wiring), investigations, recoveries, status
-  persistence/          SQLite schema and repositories
-  simulation/ demo/     SQL Server simulator and in-process synthetic incidents
-  integrations/         github_issues.py (optional)
-dashboard/              platform_app.py (the platform interface), ops_app.py, ledger_app.py,
-                        tokens/theme/components (design system), clients and view models
-scripts/                db_*, dev_stack, check_prereqs, check_database_identity, scenario, investigate, ...
-config/                 data_quality_rules.yaml
-tests/                  pytest suite; tests/integration/ needs a real SQL Server and is destructive
-docs/                   operating and design documentation
-data/ logs/ .dev/ .env  local runtime state and secrets (git-ignored)
-```
-
-## 9. Installation and local setup (Windows)
-
-### HOW TO RUN THE VSL GOVERNED DATAOPS PLATFORM
-
-Copy and paste. All paths are relative to the project root (the folder holding `README.md`).
-
-**First time only — create the environment and install dependencies**
-
-```powershell
-cd <the folder that contains README.md>
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install -r requirements-dashboard.txt
-Copy-Item .env.example .env        # first time only
-```
-
-**Development — one terminal, one command (recommended)**
+**Run the platform (one terminal, recommended):**
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.dev_stack --platform-only --open --show-approver-token
 ```
 
-The launcher starts the API on `http://127.0.0.1:8000` and the platform on `http://127.0.0.1:8503`, generates and wires
-the development credentials itself, prints `VERIFIED` only after six checks pass, and prints the approver token you type
-into an approval confirmation. Press `Ctrl+C` to stop everything it started. Add `--open` to launch the browser.
+The launcher starts the API on `http://127.0.0.1:8000` and the platform on `http://127.0.0.1:8503`, generates and wires the
+development credentials, verifies the stack, and prints the approver token you type into an approval confirmation. `Ctrl+C` stops what
+it started. Drop `--platform-only` to also start the Operations Dashboard (8501) and the VerbaLedger Explorer (8502); use `--check-only`
+to verify a running stack. API docs: <http://127.0.0.1:8000/docs>.
 
-To start the two Phase 10 dashboards as well (Operations Dashboard on 8501, VerbaLedger Explorer on 8502), drop
-`--platform-only`:
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.dev_stack --open --show-approver-token
-```
-
-**Development — two terminals, if you prefer to run the parts yourself**
+To run the API alone: `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. To run the pieces yourself, start the API with
+`APPROVAL_AUTH_MODE=dev_static`, then:
 
 ```powershell
-# Terminal 1 - API (project root)
-cd <the folder that contains README.md>
-$env:APPROVAL_AUTH_MODE = "dev_static"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-```powershell
-# Terminal 2 - platform interface (project root, a second window)
-cd <the folder that contains README.md>
 $env:DASHBOARD_API_BASE_URL = "http://127.0.0.1:8000/api/v1"
 $env:PLATFORM_API_TOKEN = "<a token whose role has incident:read, operation:read, approval:list, ledger:read>"
-$env:PLATFORM_INVESTIGATE_TOKEN = "<a token whose role is investigation_runner (investigation:run only); optional - without it the assistant cannot start investigations>"
+$env:PLATFORM_INVESTIGATE_TOKEN = "<an investigation_runner token; optional - without it the assistant cannot start investigations>"
 .\.venv\Scripts\streamlit.exe run dashboard\platform_app.py --server.port 8503 --server.address 127.0.0.1
 ```
 
-Run the two terminals this way only if you are managing credentials yourself; `dev_stack` exists because keeping the
-API's and the interface's environments in step by hand kept going wrong.
+`INVESTIGATION_MODE` defaults to `offline`, so investigations need no key. **Recovery is intentionally unavailable (HTTP 503
+`recovery_unavailable`) while `DB_NAME=dataops_sim`**; enabling it needs a separate allow-listed `_test` database
+([docs/installation-and-configuration.md](docs/installation-and-configuration.md#enabling-recovery-safely)).
 
-**Production**
+**Production note.** There is no JavaScript bundle; the interface is served by Streamlit. A production run would need real
+authentication (`APP_ENV=production` refuses `dev_static`), explicit store paths and a reverse proxy. The project is not
+production-ready.
 
-There is no JavaScript bundle to build: the interface is served by Streamlit. A production run needs real authentication
-(`APP_ENV=production` refuses `dev_static`), explicit store paths, and a reverse proxy in front of both processes:
+## 11. Configuration reference
 
-```powershell
-# API
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-# Interface (headless, no usage statistics)
-.\.venv\Scripts\streamlit.exe run dashboard\platform_app.py --server.port 8503 --server.address 127.0.0.1 --server.headless true --browser.gatherUsageStats false
-```
+Source: `app/config.py`, `app/services/container.py`, `app/recovery/auth.py`, `app/gateway/environments.py`, `.env.example`.
 
-**Tests and checks**
+| Variable | Purpose | Default | Notes |
+|---|---|---|---|
+| `APP_ENV` | `development`, `test`, `production` | `development` | `production` enables fail-closed start-up validation and refuses `dev_static` |
+| `INVESTIGATION_MODE` | `offline` heuristic or `live` model | `offline` | `live` is billable, sends incident text and tool output to the provider, and has never been run |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | Live model credentials and name | none, `gpt-4o-mini` | Secret; local `.env` only |
+| `DB_SERVER`, `DB_NAME`, `DB_AUTH_MODE`, `DB_DRIVER` | SQL Server simulation connection | `localhost`, `dataops_sim`, `windows`, ODBC Driver 18 | `DB_NAME` selects the recovery guard outcome |
+| `DB_USER`, `DB_PASSWORD` | SQL authentication | none | Secrets; `sql` mode only |
+| `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE`, `DB_LOGIN_TIMEOUT_SECONDS` | Connection options | `true`, `false`, `5` | Trust-certificate `true` only for local development |
+| `RECOVERY_TARGET_ALLOWLIST` | SQL databases the legacy recovery path may write to | empty | Entries must also end `_test` |
+| `RECOVERY_AUTO_AUTHORIZE_LOW_RISK` | Opt-in policy authorisation of one low-risk retry | `false` | Never covers HIGH or UNKNOWN |
+| `WRITE_TARGET_ALLOWLIST` | Gateway database-update targets (D12) | empty | Keep empty: real writes are disabled by design |
+| `LEDGER_BACKEND` | `jsonl`, or `immudb` (same file plus replication) | `jsonl` | `immudb` is unverified here; needs `immudb-py` and `IMMUDB_*` variables |
+| `APPROVAL_AUTH_MODE` | `disabled` or `dev_static` | `disabled` | `disabled`: nobody can approve |
+| `APPROVAL_DEV_CREDENTIALS`, `APPROVAL_SIGNING_KEY` | Dev credential digests; approval seal | unset | Generated by `dev_stack`; secrets |
+| `DATABASE_URL`, `APPROVAL_STORE_PATH`, `GOVERNANCE_LEDGER_PATH` | Operations store, approval store, ledger | `data/...` | Required explicitly in production |
+| `DASHBOARD_API_BASE_URL`, `PLATFORM_API_TOKEN`, `PLATFORM_INVESTIGATE_TOKEN` | Platform app connection | unset | `PLATFORM_INVESTIGATE_TOKEN` has no fallback |
+| `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_REPO` | Optional ticketing | none | Secret token |
+| `RUN_SQLSERVER_TESTS`, `TEST_DB_NAME`, `SQLSERVER_TESTS_CONFIRM_WIPE` | SQL Server integration tests | unset | **Destructive**: the fixture wipes and reseeds its target |
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rs                       # the whole suite
-.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_p7_8_frontend.py   # the interface only
-.\.venv\Scripts\python.exe -m scripts.design_preview                                   # regenerate the style guide
-.\.venv\Scripts\python.exe -m scripts.dev_stack --platform-only --check-only           # verify a running stack
-```
+Full table: [docs/installation-and-configuration.md](docs/installation-and-configuration.md).
 
+## 12. API
 
-
-Prerequisites: Windows 10/11 PowerShell, Git, 64-bit Python 3.10+, access to GitHub and PyPI (the VSL packages install from pinned
-GitHub commits). For the SQL Server simulator: SQL Server (Express is fine) and Microsoft ODBC Driver 17/18
-([docs/windows-setup.md](docs/windows-setup.md)). The automated tests need neither SQL Server nor an OpenAI key.
-
-```powershell
-git clone https://github.com/supersemantics/VSL-Governed-DataOps-Agent-v0.2.0.git
-cd VSL-Governed-DataOps-Agent-v0.2.0
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dashboard.txt
-Copy-Item .env.example .env        # first time only; edit with notepad .env
-```
-
-`.env` is git-ignored. **Never commit `.env`, API keys, passwords, tokens or real operational data.** `.env.example` contains
-placeholders only. If activation is blocked: `Set-ExecutionPolicy -Scope Process RemoteSigned`.
-
-Initialise the simulation database once (each script reports the database it uses):
-
-```powershell
-python -m scripts.check_prereqs
-python -m scripts.db_init
-python -m scripts.db_seed
-python -m scripts.db_verify
-python -m scripts.check_database_identity     # read-only: server and database the app will use
-```
-
-Start the API and both dashboards with development tokens generated for you:
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.dev_stack --show-approver-token --open
-```
-
-| Service | URL |
-|---|---|
-| API docs | <http://127.0.0.1:8000/docs> |
-| Operations Dashboard | <http://127.0.0.1:8501> |
-| VerbaLedger Explorer | <http://127.0.0.1:8502> |
-
-API only: `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. Run offline investigations without any key:
-`INVESTIGATION_MODE` defaults to `offline`. **Recovery is intentionally unavailable (HTTP 503 `recovery_unavailable`) while
-`DB_NAME=dataops_sim`**; enabling it needs a separate allow-listed `_test` database, described in
-[docs/installation-and-configuration.md](docs/installation-and-configuration.md#enabling-recovery-safely).
-
-## 10. Configuration reference
-
-Source: `app/config.py`, `app/services/container.py`, `app/recovery/auth.py`, `app/recovery/approvals.py`, `app/core/startup.py`, `.env.example`.
-
-| Variable | Purpose | Default | Required | Notes |
-|---|---|---|---|---|
-| `APP_ENV` | `development`, `test`, `production` | `development` | Optional | `production` enables fail-closed start-up validation and refuses `dev_static` |
-| `INVESTIGATION_MODE` | `offline` heuristic or `live` model | `offline` | Optional | `live` is billable, sends incident text and tool output to the provider, and has not been run |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | Live model credentials and name | none, `gpt-4o-mini` | Only for live | Secret; local `.env` only |
-| `DB_SERVER`, `DB_NAME`, `DB_AUTH_MODE`, `DB_DRIVER` | SQL Server simulation connection | `localhost`, `dataops_sim`, `windows`, ODBC Driver 18 | Optional | `DB_NAME` selects the recovery guard outcome |
-| `DB_USER`, `DB_PASSWORD` | SQL authentication | none | Only for `sql` mode | Secrets |
-| `DB_ENCRYPT`, `DB_TRUST_SERVER_CERTIFICATE`, `DB_LOGIN_TIMEOUT_SECONDS` | Connection options | `true`, `false`, `5` | Optional | Trust-certificate `true` only for local development |
-| `RECOVERY_TARGET_ALLOWLIST` | SQL databases recovery may write to | empty | Optional | Entries must also end `_test`; empty means no SQL target |
-| `RECOVERY_AUTO_AUTHORIZE_LOW_RISK` | Opt-in policy authorisation of one low-risk retry | `false` | Optional | Never covers HIGH or UNKNOWN |
-| `LEDGER_BACKEND` | Where governance records are kept: `jsonl`, or `immudb` (the same file plus verified replication) | `jsonl` | Optional | `immudb` needs `pip install "immudb-py>=1.5,<2"` and `IMMUDB_USERNAME`/`IMMUDB_PASSWORD`; optional `IMMUDB_HOST`, `IMMUDB_PORT`, `IMMUDB_DATABASE`, `IMMUDB_NAMESPACE` |
-| `APPROVAL_AUTH_MODE` | `disabled` or `dev_static` | `disabled` | Optional | `disabled`: nobody can approve |
-| `APPROVAL_DEV_CREDENTIALS` | JSON list of subject, `token_sha256`, roles | unset | With `dev_static` | Digests only; generated by `dev_stack` |
-| `APPROVAL_SIGNING_KEY` | Seals approvals | unset | For approvals | Secret; unset means approvals unavailable |
-| `DATABASE_URL`, `APPROVAL_STORE_PATH`, `GOVERNANCE_LEDGER_PATH` | Locations of the operations store, approval store, ledger | `data/...` | Required explicitly in production | |
-| `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_REPO` | Optional ticketing | none | Optional | Secret token |
-| `SIM_SEED`, `FRESHNESS_THRESHOLD_MINUTES`, `SIM_LOG_DIR`, `LOG_LEVEL`, `API_HOST`, `API_PORT` | Simulator and server settings | see `.env.example` | Optional | |
-| `RUN_SQLSERVER_TESTS`, `TEST_DB_NAME`, `SQLSERVER_TESTS_CONFIRM_WIPE` | SQL Server integration tests | unset | Tests only | **Destructive**: the fixture wipes and reseeds its target |
-
-Full table with notes: [docs/installation-and-configuration.md](docs/installation-and-configuration.md).
-
-## 11. API and dashboard
-
-Interactive documentation is served at `/docs`; the full route list (42 paths) is in [docs/api-reference.md](docs/api-reference.md).
-All `/api/v1` routes except `health` and `ready` need `Authorization: Bearer <token>`; errors share one shape,
+Interactive documentation is at `/docs`; the route list is in [docs/api-reference.md](docs/api-reference.md). All `/api/v1` routes
+except `health` and `ready` need `Authorization: Bearer <token>`; errors share one shape,
 `{"error": {"code", "message", "request_id", "details"?}}`.
 
 | Area | Routes |
 |---|---|
 | Health | `GET /health`, `/ready`, `/api/v1/health`, `/api/v1/ready` |
-| Incidents | `POST/GET /api/v1/incidents`, `GET /api/v1/incidents/{id}`, `/status`, simulator list/import under `/api/v1/simulator/...` |
-| Investigations | `POST/GET /api/v1/incidents/{id}/investigations` (202), `GET /api/v1/investigations/{id}`, `GET /api/v1/incidents/{id}/report` |
-| Recovery | `POST/GET /api/v1/incidents/{id}/recoveries`, `GET /api/v1/recoveries`, `/recoveries/{id}`, `/recoveries/{id}/governance`, `POST /recoveries/{id}/resume` |
-| Approval | `GET /api/v1/reviews...`, `GET /api/v1/approvals/{id}`, `POST /api/v1/approvals/{id}/decision` |
-| Ledger (read-only) | `GET /api/v1/ledger/summary`, `/events`, `/events/{id}`, `/trace`, `/integrity`, `/audit` |
-| Other | tickets (optional), `/api/v1/demo/*`, `/api/v1/dashboard/summary`, unauthenticated read-only `/sim/*` |
+| Incidents | `POST/GET /api/v1/incidents`, `GET /incidents/{id}`, `/status`; simulator list, pipelines, runs and import under `/api/v1/simulator/...` |
+| Investigations | `POST/GET /api/v1/incidents/{id}/investigations` (202; `investigation:run`), `GET /investigations/{id}`, `GET /incidents/{id}/report` |
+| Recovery | `POST/GET /api/v1/incidents/{id}/recoveries`, `GET /recoveries`, `/recoveries/{id}`, `/recoveries/{id}/governance`, `POST /recoveries/{id}/resume` |
+| Approvals | `GET /api/v1/approvals`, `GET /approvals/{id}`, `POST /approvals/{id}/decision`, `POST /approvals/{id}/cancel`, `GET /api/v1/reviews...` |
+| Operations (Gateway) | `GET /api/v1/operations`, `/operations/{id}`, `/{id}/approval`, `/{id}/evidence`, `POST /operations/{id}/cancel`; `POST /operations` needs `operation:propose`, which **no role holds** |
+| Ledger (read-only) | `GET /api/v1/ledger/summary`, `/events`, `/trace`, `/integrity`, `/audit`, `/governance-status` |
+| Databases and other | `GET /api/v1/databases...` (read-only metadata), `/dashboard/summary`, tickets, `/demo/*`, unauthenticated read-only `/sim/*` |
 
-Synthetic request bodies (field names from `app/api/v1/schemas.py`):
+Roles in `app/api/v1/permissions.py`: `api_reader`, `viewer`, `investigator`, `operator`, `recovery_approver`, `recovery_admin`,
+`governance_authority` (no HTTP permissions) and `investigation_runner` (`investigation:run` only).
 
-```json
-POST /api/v1/incidents
-{"title": "Orders look wrong", "description": "Order counts look duplicated after the nightly load.",
- "incident_type": "duplicate_records", "severity": "high"}
-
-POST /api/v1/approvals/{request_id}/decision
-{"decision": "approve", "reason": "Evidence reviewed"}
-```
-
-The recovery request body is optional; without one the action is derived by code from the investigation's evidence. `RecoveryOut`
-exposes `status`, `phase`, `execution_status`, `verified_outcome`, `reasons`, `approval_request_id` and `decision_id`.
-
-**VSL Governed DataOps Platform** (`dashboard/platform_app.py`, port 8503) is the unified operator interface, with seven
-sections: Overview, DataOps Assistant (a conversational workspace plus the pipeline, execution-history, report and
-governance-agent views), Operations Monitor (Execution, Verification), Approvals, Governed Actions & Audit (exactly two
-views: Action Monitor and VerbaLedger Explorer), Environments and Settings, in a light and dark Electric Cobalt theme. It
-reads the authenticated API only. The state it can change is an approval decision or a withdrawal (relayed with the
-approver's own token) and the start of the existing read-only investigation agent (permission `investigation:run`).
-The assistant has no language model and no streaming: it routes a message to real read-only endpoints and shows what
-the backend answered. It never runs SQL and never executes, approves, proposes or verifies anything. See
-[docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md) and the
-generated style guide [design-system-preview.html](docs/implementation/phase-7/design-system-preview.html).
-
-**Operations Dashboard** (`dashboard/ops_app.py`) pages: Overview, Pipelines, Data Quality, Incidents, AI Investigations, Run History,
-Human Review, Recovery & approvals, Tickets, Settings. It is read-only except for approval decisions, starting investigations and
-importing simulator incidents, all via the API. **VerbaLedger Explorer** (`dashboard/ledger_app.py`) is read-only. Neither has a UI login;
-both use API tokens from the launcher.
-
-## 12. Testing and quality assurance
+## 13. Testing
 
 ```powershell
-python -m pytest -q                     # offline suite: no SQL Server, no OpenAI key, no network
-python -m pytest -q -rs                 # also list why tests were skipped
-python -m pytest tests/test_governance_demo.py -s -q
-python -m scripts.generate_governance_docs   # after changing the catalogue, lifecycle or acceptance map
+python -m pytest -q -p no:cacheprovider -rs     # whole offline suite: no SQL Server, no OpenAI key, no network
+python -m pytest -q tests/test_p7_8_frontend.py # the platform interface only
+python -m scripts.generate_governance_docs      # after changing the catalogue, lifecycle or acceptance map
 ```
 
-No test totals are quoted here; counts change, so run the command. Recorded results and caveats are in
-[docs/testing-and-verification.md](docs/testing-and-verification.md). SQL Server integration tests (`pytest -m integration`) and the
-live-model test are skipped by default; **a skip is not a pass**. The integration suite is destructive and now requires
-`SQLSERVER_TESTS_CONFIRM_WIPE=<exact disposable database name>`; it refuses `dataops_sim` and `dataops_demo_test`.
+Latest results are in [section 6](#6-latest-qa-evidence). SQL Server integration tests (`pytest -m integration`) and the live-model test are
+skipped by default; **a skip is not a pass**. The integration suite is destructive and requires
+`SQLSERVER_TESTS_CONFIRM_WIPE=<exact disposable database name>`; it refuses `dataops_sim` and `dataops_demo_test`. Do not run it, or the live
+OpenAI test, without approval. See [docs/testing-and-verification.md](docs/testing-and-verification.md).
 
 | Area | Representative tests |
 |---|---|
-| Governance acceptance (T-01..T-22) | `tests/test_governance_acceptance.py`, mapping in `tests/acceptance_map.py` |
-| Idempotency and concurrency | `tests/test_governance_idempotency.py` |
-| Recovery safety and lifecycle | `tests/test_recovery_e2e.py`, `test_recovery_workflow.py`, `test_governance_lifecycle.py`, `test_risk_policy.py` |
-| Expiry and evidence | `tests/test_approval_expiry_presentation.py`, `test_governance_evidence.py` |
-| Offline behaviour | `tests/test_governance_offline_mode.py`, `tests/offline_network_guard.py` |
-| API and dashboards | `tests/test_api_*.py`, `test_phase1x_*`, `test_stub_governance_panel.py` (Streamlit `AppTest`) |
+| Governance acceptance (T-01..T-22) | `tests/test_governance_acceptance.py` |
+| VSL contract and ordering | `test_governance_vsl_contract.py`, `test_governance_gate_ordering.py`, `test_governance_static.py` |
+| Gateway, execution, verification, ledger | `test_p7_4_gateway.py`, `test_p7_5_governed_execution.py`, `test_p7_6_independent_verification.py`, `test_p7_7_verbaledger.py` |
+| Platform and assistant | `test_p7_8_frontend.py`, `test_p7_8_chat.py`, `test_p7_8_investigation_token.py` |
+| End to end and acceptance | `test_p7_e2e_governed_lifecycle.py`, `test_p7_9_*` |
 
-**What they establish:** behaviour of the code against in-memory fakes, including the safety properties above. **What they do
-not establish:** behaviour on a real SQL Server or Windows, live model output quality, real GitHub ticketing, container builds,
-CI execution, multi-process concurrency in practice, or that an investigation's conclusions are right on real incidents.
+**What the tests establish:** behaviour of the code against in-memory fakes and test doubles. **What they do not establish:**
+behaviour on a real SQL Server, a real writer or verifier, live model output quality, real ticketing, container builds, CI execution or
+multi-process concurrency in practice.
 
-## 13. Security, safety and operational limitations
+## 14. Security and safety summary
 
 | Safeguard | Status |
 |---|---|
-| Secrets | `.env`, `.dev/`, `data/`, `logs/` git-ignored; tokens stored as SHA-256 digests; logs redact common secret fields. Check your own clone before sharing |
-| Read-only agent tools | Application-level allow-list (`READ_METHODS`, `APPROVED_TOOLS`); the database login is not necessarily read-only |
-| Database target restrictions | `_test` suffix, allow-list, `DB_NAME()` verification; `dataops_sim` never a target |
+| Secrets | `.env`, `.dev/`, `data/`, `logs/` git-ignored; dev tokens stored as SHA-256 digests; logs redact common secret fields |
+| Read-only agent tools | Application-level allow-list (`APPROVED_TOOLS`) and a server read-only mark; the database login itself is not necessarily read-only |
 | Authorisation | Backend-enforced permissions; per-action approver permission; model output cannot authorise |
-| Retry and recovery | Two actions only; bounded automatic use; no automatic retry after failure |
-| Idempotency | Unique open claim per operation key; not exactly-once for external effects |
-| Offline mode | Default; tested to make no outbound connection and build no live client |
-| AI output validation | Reports are validated in code; findings must cite known evidence; unsupported claims are not accepted as confirmed |
-| Uncertain outcomes | Reported as `uncertain`, never as success; require a person |
-| Required oversight | High-risk and unknown actions always need a person |
+| Targets | `_test` suffix, allow-list, `DB_NAME()` verification; `dataops_sim` never a target; Gateway allow-list empty |
+| Idempotency | Unique open claim per operation key; single-use grant; not exactly-once for external effects |
+| AI output | Reports validated in code; findings must cite known evidence; hypotheses are labelled and never promoted to confirmed causes |
+| Uncertain outcomes | Reported as `UNCERTAIN`, never as success; require a person |
+| Prompt injection | Retrieved text is treated as data, flagged and bounded; the model has no write path. This reduces risk and **does not eliminate it** |
 
-**Limitations.** Development static-token auth only; no TLS, rate limiting across replicas or multi-replica support (SQLite and a
-JSONL file are single-host); `/sim/*` is unauthenticated; evidence `collected_at` is stamped locally and unsigned; the ledger is
-tamper-evident, not immutable or externally anchored; no claim of regulatory compliance or immunity to prompt injection is made.
+## 15. Version history, contributing and license
 
-## 14. Implementation status and roadmap
-
-| Status | Items |
+| Version | Summary |
 |---|---|
-| **Implemented and tested offline** | Read-only investigation (offline mode); evidence-grounded reports; VSL gates (2 invariants, 1 PreNode); approvals (binding, seal, single use, expiry); risk policy; target guard; idempotent execution claim; independent verification; ledger and governance view; per-PreNode verdicts; dashboards |
-| **Partial** | INV-14 fact vs hypothesis (structure and deterministic review flags, no automatic promotion); evidence provenance (locally stamped, unsigned); live OpenAI mode (implemented, never run); ticketing (fakes only) |
-| **Not run in this environment** | SQL Server integration tests, recovery on a real `_test` database, Windows full-suite and Python 3.12 runs, Docker, CI, real-browser stub check |
-| **Phase 7.8 platform interface** | One Streamlit application over the authenticated API: seven sections, Electric Cobalt light and dark, token-driven design system, WCAG AA contrast measured by test, no sample data and no governance bypass |
-| **Phase 7 Gateway (7.4 to 7.7), tested with test doubles** | Governance Gateway, classifier v2, PSET-000001, environment registry, governed execution with single-use grants, independent verification, ledger port, transactional outbox, ledger-degraded mode. Real writes and real verification are disabled until a writer identity, grants, a target and a verifier identity are approved |
-| **Planned (proposals, not commitments)** | Executable, governed compensation (INV-20); signed evidence collection; real identity provider; externally anchored ledger; multi-replica stores; additional low-risk action classes |
+| 0.1.0 | The original agent ([rahesh-supersemantics/VSL-Governed-AI-DataOps-Agent](https://github.com/rahesh-supersemantics/VSL-Governed-AI-DataOps-Agent) at `3d073e9`) |
+| 0.2.0 | Standard vsl-core gate-decision records and `LEDGER_BACKEND`; no change to what the agent may do ([CHANGELOG.md](CHANGELOG.md)) |
+| 0.3.0 | Upgrade to `super-semantics-vsl` 0.4.0 and `vsl-langgraph` 0.2.0 ([CHANGELOG_V2.md](CHANGELOG_V2.md), [V2 report](docs/V2_IMPLEMENTATION_REPORT.md)) |
+| Phase 7 | Governance Gateway, governed execution, verification, VerbaLedger outbox, platform interface (offline acceptance) |
 
-## 15. Contributing and license
+Licensed under the MIT License; see [LICENSE](LICENSE). There is no `CONTRIBUTING` file. Suggested workflow: create a branch, keep changes
+focused, run `python -m pytest -q`, regenerate governance docs if the catalogue changes, and never weaken a safety guard, allow-list or
+assertion to make a test pass.
 
-Licensed under the MIT License; see [LICENSE](LICENSE). There is no `CONTRIBUTING` file. Suggested contribution workflow: create a branch, keep changes focused, run `python -m pytest -q`, regenerate
-governance docs if the catalogue changes, and never weaken a safety guard, allow-list or assertion to make a test pass.
+## 16. Troubleshooting
 
-## 16. Troubleshooting and shutdown
-
-* Stop the stack with `Ctrl+C` in the launcher window; it stops only processes it started.
+* `Login failed`: wrong authentication or no permission. `certificate verify failed` / `SSL Provider`: self-signed certificate (set
+  `DB_TRUST_SERVER_CERTIFICATE=true` only for a local server). `Data source name not found`: ODBC driver name does not match `DB_DRIVER`.
+  `server was not found`: wrong `DB_SERVER` or a stopped service.
 * `401` in a dashboard: start with `scripts.dev_stack`, not separate `streamlit run` windows.
 * `503 recovery_unavailable`: expected with `DB_NAME=dataops_sim`.
 * Port busy: `Get-NetTCPConnection -LocalPort 8000 -State Listen | Select OwningProcess`, or pass `--api-port 8010`.
@@ -692,19 +550,32 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## 17. Documentation index
 
-[Architecture](docs/architecture.md) · [Installation and configuration](docs/installation-and-configuration.md) ·
-[API reference](docs/api-reference.md) · [Governance and safety](docs/governance-and-safety.md) ·
-[Testing and verification](docs/testing-and-verification.md) · [Demo guide](docs/demo-guide.md) ·
-[Troubleshooting](docs/troubleshooting.md) · [Release readiness](docs/release-readiness.md) ·
-[Governance catalogue](docs/governance-catalogue.md) · [Evidence policy](docs/governance-evidence-policy.md) ·
-[Acceptance tests](docs/governance-acceptance-tests.md) · [VSL governance notes](docs/vsl-governance.md) ·
-[Windows setup](docs/windows-setup.md) · [Phase 7 governed lifecycle](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md) ·
-[Phase 7.8 interface](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md)
+**Phase 9 (Ecommerce read-only diagnostics):** [Service and Windows installation](docs/ecommerce-service.md) · [Owner actions](docs/phase9-owner-actions.md) · [Consolidated acceptance: 15 items, verified vs unverified](docs/phase9-acceptance.md) · [Registry proposal](docs/phase9-registry-proposal.md) · [Performance](docs/phase9-performance.md). Status: offline-tested only; no live (Windows or SQL Server) verification and no production-readiness claim.
 
-## 18. Summary
+**Start here:** [Architecture](docs/architecture.md) · [Installation and configuration](docs/installation-and-configuration.md) ·
+[API reference](docs/api-reference.md) · [Testing and verification](docs/testing-and-verification.md) ·
+[Release readiness](docs/release-readiness.md) · [Troubleshooting](docs/troubleshooting.md) · [Windows setup](docs/windows-setup.md)
 
-The VSL-Governed AI DataOps Agent investigates simulated pipeline incidents with a read-only, evidence-citing agent and turns the
-result into a proposal rather than an action. VSL governance, together with deterministic risk, approval, evidence, target and
-idempotency controls, decides whether that proposal may execute; a person authorises high-risk work; execution is claimed
-once, verified independently and recorded in a hash-chained ledger. It constrains what an AI-assisted workflow can do and makes
-the outcome auditable, within the stated limits: simulator scope, development authentication and several unverified integrations.
+**Phase 8 (AI-assisted assistant):** [Final acceptance report](docs/implementation/phase-8/PHASE-8-FINAL-ACCEPTANCE-REPORT.md) · [8.5-8.6 implementation](docs/implementation/phase-8/PHASE-8.5-8.6-IMPLEMENTATION.md) · [Acceptance report](docs/implementation/phase-8/PHASE-8-IMPLEMENTATION-AND-ACCEPTANCE-REPORT.md) · [Requirements](docs/implementation/phase-8/PHASE-8.1-PRODUCT-REQUIREMENTS.md) · [Architecture](docs/implementation/phase-8/PHASE-8.1-SYSTEM-ARCHITECTURE.md) · [Decisions](docs/implementation/phase-8/PHASE-8-ARCHITECTURE-DECISIONS.md) · [Security](docs/implementation/phase-8/PHASE-8-SECURITY-AND-THREAT-MODEL.md)
+
+**Phase 7 (implementation):** [Assessment and roadmap](docs/implementation/phase-7/PHASE-7-ASSESSMENT-AND-ROADMAP.md) ·
+[Acceptance assessment](docs/implementation/phase-7/PHASE-7-ACCEPTANCE-ASSESSMENT.md) ·
+[Governed lifecycle](docs/implementation/phase-7/GOVERNED-LIFECYCLE-ARCHITECTURE.md) ·
+[7.8 interface](docs/implementation/phase-7/MILESTONE-7.8-FRONTEND.md) ·
+[7.8 assistant](docs/implementation/phase-7/MILESTONE-7.8-CONVERSATIONAL-ASSISTANT.md) ·
+[7.4-7.7 report](docs/implementation/phase-7/MILESTONE-7.4-7.7-COMPLETION-REPORT.md) ·
+[Readiness (7.0)](docs/architecture/implementation/phase-7/PHASE-7-IMPLEMENTATION-READINESS.md)
+
+**Design (Phases 3-6):** [Agent architecture](docs/architecture/PHASE-3-AGENT-ARCHITECTURE.md) ·
+[MCP tool architecture](docs/architecture/PHASE-4-MCP-TOOL-ARCHITECTURE.md) ·
+[Phase 5 governance](docs/architecture/governance/phase-5/PHASE-5-COMPLETION-REPORT.md) ·
+[Phase 6 approval and execution](docs/architecture/governance/phase-6/PHASE-6-COMPLETION-REPORT.md)
+
+**Governance:** [Governance and safety](docs/governance-and-safety.md) · [Governance catalogue](docs/governance-catalogue.md) ·
+[Evidence policy](docs/governance-evidence-policy.md) · [Acceptance tests](docs/governance-acceptance-tests.md) ·
+[VSL governance notes](docs/vsl-governance.md) · [Demo guide](docs/demo-guide.md)
+
+**Original build notes (earlier phase numbering):** [Agent](docs/agent.md) · [MCP server](docs/mcp-server.md) ·
+[Human approval and recovery](docs/phase7-human-approval-recovery.md) · [API and persistence](docs/phase8-api-persistence-ticketing.md) ·
+[Validation and cloud foundations](docs/phase9-end-to-end-validation-cloud-infrastructure.md) ·
+[Dashboard and Explorer](docs/phase10-operations-dashboard-verbaledger-mcp.md) · [Database Explorer](docs/database-explorer.md)

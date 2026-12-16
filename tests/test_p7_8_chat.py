@@ -32,7 +32,8 @@ def posts(monkeypatch):
     original = HttpCore.request
 
     def spy(self, method, path, **kw):
-        if method.upper() != "GET":
+        if method.upper() != "GET" and not str(path).startswith("/assistant/invocations/"):
+            # Phase 8.6: the admit/complete relays are governance bookkeeping (they change no platform data), counted separately
             sent.append((method.upper(), path))
         return original(self, method, path, **kw)
 
@@ -191,7 +192,7 @@ def test_new_conversation_keeps_the_old_one_and_clears_the_thread(ui):
 
 def test_the_other_assistant_views_still_hold_the_old_dashboard(ui):
     for view, expect in (("Tools and pipelines", "Pipelines and data quality"), ("Execution history", "Proposed remediation"),
-                         ("Results and reports", "Results and reports"), ("Governance agent", "Agent status")):
+                         ("Results and reports", "Results and reports")):
         at = ui(section="assistant")
         at.session_state["assistant_view"] = view
         at.run()
@@ -201,13 +202,19 @@ def test_the_other_assistant_views_still_hold_the_old_dashboard(ui):
 
 def test_legacy_deep_links_open_the_right_view(ui):
     for legacy, section, key, view in (("dataops", "assistant", "assistant_view", "Tools and pipelines"),
-                                       ("verba", "assistant", "assistant_view", "Governance agent"),
                                        ("verification", "operations", "operations_view", "Verification"),
                                        ("ledger", "audit", "audit_view", "VerbaLedger Explorer"),
                                        ("governance", "audit", "audit_view", "Action Monitor")):
         at = ui(section=legacy)
         assert not at.exception
         assert at.session_state["vsl_section"] == section and at.session_state[key] == view
+
+
+def test_the_legacy_verba_link_opens_the_standalone_governance_agent_page(ui):
+    """Closure: the Governance Agent moved out of the DataOps Assistant into its own page under Control & Assurance."""
+    at = ui(section="verba")
+    assert not at.exception and at.session_state["vsl_section"] == "governance_agent"
+    assert "Agent status" in text_of(at)
 
 
 def test_audit_has_exactly_two_views_and_operations_has_two(ui):

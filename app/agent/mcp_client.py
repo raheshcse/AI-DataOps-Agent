@@ -15,7 +15,7 @@ from __future__ import annotations
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import anyio
 from jsonschema import Draft202012Validator
@@ -48,8 +48,10 @@ class McpUnavailable(Exception):
     """The MCP server could not be started or did not answer (message is safe to show)."""
 
 
-def default_server_params(module: str = "app.mcp_server") -> StdioServerParameters:
-    return StdioServerParameters(command=sys.executable, args=["-m", module], cwd=str(PROJECT_ROOT))
+def default_server_params(module: str = "app.mcp_server", env: Mapping[str, str] | None = None) -> StdioServerParameters:
+    """Parameters to start an MCP server child. ``env`` is merged over the SDK's short allow-list of inherited variables (this package must not read the environment itself:
+    callers pass ``app.db.child_env.child_environment()`` so a database target configured through the environment reaches the child)."""
+    return StdioServerParameters(command=sys.executable, args=["-m", module], cwd=str(PROJECT_ROOT), env=dict(env) if env else None)
 
 
 def validate_arguments(spec: ToolSpec, arguments: Any) -> list[str]:
